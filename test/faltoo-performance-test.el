@@ -6,6 +6,8 @@
 (add-to-list 'load-path default-directory)
 
 (define-derived-mode markdown-mode text-mode "Markdown")
+;; The stub knows no tables.
+(defvar markdown-table-line-regexp regexp-unmatchable)
 (provide 'markdown-mode)
 
 

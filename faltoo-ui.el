@@ -4,6 +4,10 @@
 (require 'markdown-mode)
 
 (declare-function posframe-poshandler-frame-center "posframe")
+(declare-function markdown-table-align "markdown-mode")
+(declare-function markdown-table-at-point-p "markdown-mode")
+(declare-function markdown-table-end "markdown-mode")
+(defvar markdown-table-line-regexp)
 
 (defvar faltoo-popup-buffer "*Faltoo Popup*")
 
@@ -23,6 +27,19 @@
                        (markdown-header-face-3 :inherit outline-3 :weight bold)
                        (markdown-blockquote-face :inherit font-lock-doc-face :slant italic)))
     (apply #'face-remap-add-relative face-spec)))
+
+(defun faltoo-ui-align-tables (start end)
+  "Pad the Markdown tables between START and END so their columns line up.
+Claude writes tables unpadded; tables inside code blocks stay as written."
+  (save-excursion
+    (let ((end (copy-marker end)))
+      (goto-char start)
+      (while (re-search-forward markdown-table-line-regexp end t)
+        ;; The line can sit in a code block, which is not a table.
+        (when (markdown-table-at-point-p)
+          (markdown-table-align)
+          (goto-char (markdown-table-end))))
+      (set-marker end nil))))
 
 (defvar faltoo-popup-mode-map
   (let ((map (make-sparse-keymap)))

@@ -347,4 +347,29 @@
          (message "Real Git review: load %.3fs; 100 cached visits %.3fs"
                   elapsed (- (float-time) start elapsed)))))))
 
+
+(ert-deftest faltoo-chat-aligns-markdown-tables-in-finished-answers ()
+  "Scenario: Tables Claude writes unpadded line up once an answer is shown in full."
+  (let ((table "| Field | Values |\n|---|---:|\n| Equity capital | 133 |\n| Tax | 7 |\n")
+        (aligned (concat "| Field          | Values |\n"
+                         "|----------------|-------:|\n"
+                         "| Equity capital |    133 |\n"
+                         "| Tax            |      7 |\n"))
+        (fenced "```\n| a | bb |\n```\n"))
+    ;; When an answer with a table, and one inside a code block, streams and finishes.
+    (when-let* ((buffer (get-buffer (faltoo-chat-buffer-name-for default-directory))))
+      (kill-buffer buffer))
+    (faltoo-chat-start-stream "Assistant · answering")
+    (faltoo-chat-append-stream (concat "Counts:\n\n" table "\n" fenced))
+    (faltoo-chat-finish-stream)
+    ;; Then the table lines up and the code block is left as written.
+    (with-current-buffer (faltoo-chat-buffer-name-for default-directory)
+      (should (string-match-p (regexp-quote aligned) (buffer-string)))
+      (should (string-match-p (regexp-quote fenced) (buffer-string))))
+
+    ;; When the same answer is reloaded from history, it lines up too.
+    (with-current-buffer (faltoo-chat-render `(((role . "assistant") (text . ,(concat table "\n" fenced)))))
+      (should (string-match-p (regexp-quote aligned) (buffer-string)))
+      (should (string-match-p (regexp-quote fenced) (buffer-string))))))
+
 ;;; faltoo-review-git-test.el ends here

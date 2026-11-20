@@ -58,7 +58,7 @@ First write a failing, descriptive BDD-style ERT test, then fix. Prefer paramete
 |---|---|
 | `test/faltoo-behavior-test.el` | Behavior specs |
 | `test/faltoo-performance-test.el` | Rendering and interaction budgets |
-| `test/faltoo-review-git-test.el` | Installed Magit, real Git index/worktree assertions |
+| `test/faltoo-review-git-test.el` | Installed Magit and markdown-mode, real Git index/worktree assertions |
 | `test/faltoo-bridge-behavior-test.py` | Python bridge behavior |
 | `test/load-smoke.el` | Load with dependency stubs |
 | `test/byte-compile-smoke.el` | Byte compilation |

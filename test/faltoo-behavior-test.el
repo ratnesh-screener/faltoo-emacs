@@ -5,6 +5,8 @@
 (add-to-list 'load-path default-directory)
 
 (define-derived-mode markdown-mode text-mode "Markdown")
+;; The stub knows no tables; table alignment is specced with the real package.
+(defvar markdown-table-line-regexp regexp-unmatchable)
 (defface markdown-header-delimiter-face '((t)) "")
 (defface markdown-header-face-1 '((t)) "")
 (defface markdown-header-face-2 '((t)) "")

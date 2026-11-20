@@ -221,6 +221,7 @@
               faltoo-chat-prompt-heading-marker nil)
         (erase-buffer)
         (faltoo-chat--insert-messages messages)
+        (faltoo-ui-align-tables (point-min) (point-max))
         (faltoo-chat--insert-user-prompt))
       (goto-char faltoo-chat-prompt-marker))
     buf))
@@ -500,6 +501,7 @@ ROLE defaults to a user turn; a tool ROLE quotes TEXT after the last answer."
         (save-excursion
           (let ((inhibit-read-only t))
             (when (markerp faltoo-chat-stream-heading-marker)
+              (faltoo-ui-align-tables faltoo-chat-stream-heading-marker (point-max))
               (save-excursion
                 (goto-char faltoo-chat-stream-heading-marker)
                 (when (looking-at "# Assistant · answering")
