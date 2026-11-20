@@ -41,6 +41,7 @@
     (define-key map (kbd "C-c C-p") #'faltoo-chat-prev-user-message)
     (define-key map (kbd "C-c C-n") #'faltoo-chat-next-user-message)
     (define-key map (kbd "C-c C-f") #'faltoo-insert-file-reference)
+    (define-key map (kbd "C-c C-v") #'faltoo-paste-image)
     (define-key map (kbd "C-c /") #'faltoo-run-session-command)
     (define-key map (kbd "C-c p") #'faltoo-insert-prompt-template)
     map))

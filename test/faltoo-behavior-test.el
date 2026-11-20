@@ -2078,6 +2078,36 @@ Task completed."
       (should (string-match-p "```json" (buffer-string)))
       (should (string-match-p "\"input_tokens\": 1" (buffer-string))))))
 
+(ert-deftest faltoo-paste-image-inserts-a-path-claude-can-read ()
+  "Scenario: A clipboard image is saved to a file and its path inserted."
+  (let ((png (unibyte-string #x89 ?P ?N ?G 13 10 26 10 0 #xff))
+        ;; macOS answers an empty string when no image is copied.
+        (clipboard ""))
+    (cl-letf (((symbol-function 'gui-get-selection)
+               (lambda (_selection type) (and (eq type 'image/png) clipboard))))
+      (with-temp-buffer
+        ;; Given no image on the clipboard, pasting refuses.
+        (should-error (faltoo-paste-image) :type 'user-error)
+
+        ;; When a PNG is on the clipboard.
+        (setq clipboard png)
+        (insert "look at ")
+        (faltoo-paste-image)
+
+        ;; Then its path is inserted, and the file holds the exact bytes.
+        (should (string-match "\\`look at `\\(/.+\\.png\\)`\\'" (buffer-string)))
+        (let ((file (match-string 1 (buffer-string))))
+          (unwind-protect
+              (should (equal (with-temp-buffer
+                               (set-buffer-multibyte nil)
+                               (insert-file-contents-literally file)
+                               (buffer-string))
+                             png))
+            (delete-file file))))))
+  ;; And it is bound wherever file references are.
+  (dolist (map (list faltoo-chat-mode-map faltoo-ask-mode-map faltoo-comment-mode-map faltoo-input-mode-map))
+    (should (eq (lookup-key map (kbd "C-c C-v")) #'faltoo-paste-image))))
+
 (ert-deftest faltoo-insert-prompt-template-pastes-selected-template ()
   "Scenario: Picking a saved prompt inserts its contents, not the slash command."
   (with-temp-buffer

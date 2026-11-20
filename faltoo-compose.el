@@ -111,6 +111,7 @@
     (set-keymap-parent map faltoo-popup-mode-map)
     (define-key map (kbd "C-c C-c") #'faltoo-input-submit)
     (define-key map (kbd "C-c C-f") #'faltoo-insert-file-reference)
+    (define-key map (kbd "C-c C-v") #'faltoo-paste-image)
     map))
 
 (define-derived-mode faltoo-input-mode faltoo-popup-mode "Faltoo-Input"
@@ -407,6 +408,17 @@ ANNOTATE, when non-nil, returns the annotation for a label."
          (files (split-string (shell-command-to-string "git ls-files --cached --others --exclude-standard") "\n" t))
          (file (completing-read "File: " files nil t)))
     (insert "`" file "`")))
+
+(defun faltoo-paste-image ()
+  "Save the clipboard image to a temporary file and insert its path.
+Claude reads images from paths in the prompt."
+  (interactive)
+  (let ((png (gui-get-selection 'CLIPBOARD 'image/png))
+        (coding-system-for-write 'no-conversion))
+    ;; macOS answers "" rather than nil when no image is copied.
+    (when (length= png 0)
+      (user-error "No PNG image on the clipboard"))
+    (insert "`" (make-temp-file "faltoo-image-" nil ".png" png) "`")))
 
 (defun faltoo-insert-prompt-template ()
   "Insert the selected saved Faltoo prompt template."

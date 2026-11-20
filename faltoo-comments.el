@@ -29,6 +29,7 @@
     (set-keymap-parent map faltoo-popup-mode-map)
     (define-key map (kbd "C-c C-c") #'faltoo-comment-save)
     (define-key map (kbd "C-c C-f") #'faltoo-insert-file-reference)
+    (define-key map (kbd "C-c C-v") #'faltoo-paste-image)
     map))
 
 (define-derived-mode faltoo-comment-mode faltoo-popup-mode "Faltoo-Comment"

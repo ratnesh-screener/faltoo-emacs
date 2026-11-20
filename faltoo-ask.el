@@ -17,6 +17,7 @@
     (set-keymap-parent map faltoo-popup-mode-map)
     (define-key map (kbd "C-c C-c") #'faltoo-ask-send)
     (define-key map (kbd "C-c C-f") #'faltoo-insert-file-reference)
+    (define-key map (kbd "C-c C-v") #'faltoo-paste-image)
     (define-key map (kbd "C-c /") #'faltoo-run-session-command)
     (define-key map (kbd "C-c p") #'faltoo-insert-prompt-template)
     map))
