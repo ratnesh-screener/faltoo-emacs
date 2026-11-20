@@ -32,6 +32,9 @@ PREVIEW_LIMIT = 48
 BACKGROUND_NOTICE = "Claude continued in the background."
 # Claude echoes and stores the output of a session switch such as set_model as a user record.
 LOCAL_COMMAND_OUTPUT = re.compile(r"<local-command-stdout>(.*)</local-command-stdout>", re.S)
+# Claude stores a typed slash command as its name and arguments.
+COMMAND_NAME = re.compile(r"<command-name>(.*?)</command-name>", re.S)
+COMMAND_ARGS = re.compile(r"<command-args>(.*?)</command-args>", re.S)
 # A fork otherwise takes the question as the next message and resumes unfinished
 # work, e.g. relaunching a lost sub-agent. In the message, so the cache still hits.
 BTW_FRAMING = (
@@ -147,8 +150,8 @@ class ClaudeTurns:
         self.context_warnings = sorted(context_warnings)
         self.warned: set[int] = set()
         self.context = 0
-        # The /compact text sent; Claude neither echoes it nor answers in text.
-        self.compacting: str | None = None
+        # The slash command sent; Claude does not echo it.
+        self.command: str | None = None
         self.turn: str | None = None
         self.turns = 0
         self.prompted = False
@@ -170,12 +173,12 @@ class ClaudeTurns:
         _emit_payload({"id": self.turn, "type": "complete", "ok": ok})
         self.turn = None
         self.interrupting = False
-        self.compacting = None
+        self.command = None
 
     def _open_turn(self) -> None:
-        if self.compacting:
-            # Stands in for the echo Claude does not send for /compact.
-            _emit_payload({"type": "prompt", "text": self.compacting})
+        if self.command:
+            # Stands in for the echo Claude does not send for slash commands.
+            _emit_payload({"type": "prompt", "text": self.command})
         elif not self.prompted:
             _emit_payload({"type": "notification", "text": _background_text(self.notice)})
         self.prompted = False
@@ -201,8 +204,8 @@ class ClaudeTurns:
             self.warned.clear()
             self.context = meta["post_tokens"]
             return
-        elif kind == "user" and message.get("isReplay") and self.compacting:
-            # Only /compact's own "Compacted" stdout is echoed while compacting.
+        elif kind == "user" and message.get("isReplay") and self.command:
+            # Echoes of a command's own output (/compact's "Compacted") or skill expansion.
             return
         elif kind == "user" and message.get("isReplay"):
             text = _content_text(message["message"]["content"]).strip()
@@ -238,7 +241,7 @@ class ClaudeTurns:
             return
         if self.turn is None:
             # A failed /compact ends with a result and nothing else.
-            if kind not in {"stream_event", "assistant"} and not (kind == "result" and self.compacting):
+            if kind not in {"stream_event", "assistant"} and not (kind == "result" and self.command):
                 return
             self._open_turn()
 
@@ -259,6 +262,14 @@ class ClaudeTurns:
             for block in message["message"]["content"]:
                 if block.get("type") == "tool_use":
                     self._emit("tool", _tool_summary(block, self.workspace))
+                elif (
+                    block.get("type") == "text"
+                    and message["message"].get("model") == "<synthetic>"
+                    # API errors are synthetic too; their error result shows them.
+                    and not message.get("error")
+                ):
+                    # Commands Claude runs itself answer with a finished, unstreamed message.
+                    self._emit("answer", block["text"])
         elif kind == "rate_limit_event":
             text = _rate_limit_text(message.get("rate_limit_info") or {})
             if text:
@@ -382,13 +393,16 @@ class ClaudeDaemon:
             # Emacs shows the prompt when Claude echoes it at its turn's start.
             if not self.child:
                 await self._start_child()
-            self._write({"type": "user", "message": {"role": "user", "content": str(payload["text"])}})
+            text = str(payload["text"])
+            # Claude does not echo slash commands it runs, so remember the text to echo it.
+            self.turns.command = text if text.startswith("/") else None
+            self._write({"type": "user", "message": {"role": "user", "content": text}})
             _emit_payload({"type": "submitted"})
         elif command == "compact":
-            self.turns.compacting = f"/compact {str(payload['text']).strip()}".strip()
+            self.turns.command = f"/compact {str(payload['text']).strip()}".strip()
             if not self.child:
                 await self._start_child()
-            self._write({"type": "user", "message": {"role": "user", "content": self.turns.compacting}})
+            self._write({"type": "user", "message": {"role": "user", "content": self.turns.command}})
             _emit_payload({"type": "submitted"})
         elif command == "steer":
             # Written now, not queued: Claude takes it at its next step.
@@ -503,6 +517,11 @@ def _history(path: Path, workspace: Path, sidechain: bool = False) -> list[dict[
         for line in handle:
             item = json.loads(line)
             attachment = item.get("attachment") or {}
+            if item.get("subtype") == "local_command":
+                # A typed command's output, answered live by a synthetic message.
+                if output := LOCAL_COMMAND_OUTPUT.fullmatch(item["content"].strip()):
+                    messages.append({"role": "assistant", "class": "answer", "text": output.group(1).strip()})
+                continue
             if item.get("subtype") == "compact_boundary":
                 meta = item.get("compactMetadata") or {}
                 messages.append({"role": "tool", "class": "tool", "text": _compaction_text(
@@ -531,6 +550,10 @@ def _history(path: Path, workspace: Path, sidechain: bool = False) -> list[dict[
                 if output := LOCAL_COMMAND_OUTPUT.fullmatch(text):
                     messages.append({"role": "tool", "class": "tool", "text": output.group(1).strip()})
                     continue
+                # A typed slash command is stored as tags; a prompt merely quoting them is not.
+                if text.startswith("<command-") and (name := COMMAND_NAME.search(text)):
+                    args = COMMAND_ARGS.search(text)
+                    text = f"{name.group(1)} {args.group(1) if args else ''}".strip()
                 if (item.get("origin") or {}).get("kind") == "task-notification":
                     summary = re.search(r"<summary>(.*?)</summary>", text, re.S)
                     text = _background_text(summary.group(1) if summary else BACKGROUND_NOTICE)

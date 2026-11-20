@@ -662,6 +662,11 @@ def usage_reply(prompt_tokens, output_tokens=0):
         "usage": {"input_tokens": 2, "cache_creation_input_tokens": 0,
                   "cache_read_input_tokens": prompt_tokens - 2, "output_tokens": output_tokens},
         "content": [{"type": "text", "text": "ok"}]}}
+def synthetic(text):
+    """A finished message Claude writes itself, without streaming it."""
+    return {"type": "assistant", "message": {"model": "<synthetic>", "content": [{"type": "text", "text": text}]}}
+
+
 RESULT_OK = {"type": "result", "subtype": "success", "is_error": False, "result": "ok"}
 
 
@@ -845,18 +850,20 @@ class ClaudeBridgeBehaviorTest(unittest.TestCase):
         emitted, written = [], []
         bridge._emit_payload = emitted.append
 
-        async def send():
+        async def send(text):
             daemon = bridge.ClaudeDaemon(Path("/repo"), "claude", 60)
             daemon.child = types.SimpleNamespace(
                 stdin=types.SimpleNamespace(write=lambda data: written.append(json.loads(data)))
             )
-            await daemon.request({"command": "append-message", "payload": {"text": "Hi"}})
+            await daemon.request({"command": "append-message", "payload": {"text": text}})
             daemon.idle_timer.cancel()
+            return daemon.turns.command
 
-        asyncio.run(send())
-
-        self.assertEqual(written, [{"type": "user", "message": {"role": "user", "content": "Hi"}}])
-        self.assertEqual(emitted, [{"type": "submitted"}])
+        # A typed slash command is remembered: Claude will not echo it.
+        self.assertIsNone(asyncio.run(send("Hi")))
+        self.assertEqual(asyncio.run(send("/code-review low")), "/code-review low")
+        self.assertEqual([message["message"]["content"] for message in written], ["Hi", "/code-review low"])
+        self.assertEqual(emitted, [{"type": "submitted"}, {"type": "submitted"}])
 
     def test_local_command_output_is_a_status_line_not_a_prompt(self):
         """Scenario: Output Claude echoes for a model switch is a status line, idle or mid-turn."""
@@ -872,6 +879,53 @@ class ClaudeBridgeBehaviorTest(unittest.TestCase):
 
                 self.assertIn({"type": "status", "text": "Set model to `opus (claude-opus-5-5)`"}, emitted)
                 self.assertEqual(sum(event.get("type") == "prompt" for event in emitted), len(messages) > 1)
+
+    def test_typed_slash_commands_answer_their_prompt_and_end_it(self):
+        """Scenario: Commands Claude runs itself answer the sent prompt like any reply."""
+        bridge = load_claude_bridge()
+        skill_echo = replay("<command-message>debug</command-message>\n"
+                            "<command-name>/debug</command-name>\n<command-args>say hi</command-args>")
+        cases = (
+            # A forked skill: its sub-agent works, then one finished message.
+            ("/code-review low",
+             [{"type": "system", "subtype": "task_started"}, SYSTEM_INIT,
+              tool_use("Bash", {"command": "git diff"}, parent="forked-command-code-review"),
+              synthetic("a.py:1 — Division by zero"), RESULT_OK],
+             "a.py:1 — Division by zero"),
+            # A local command: only the finished message.
+            ("/cost", [SYSTEM_INIT, synthetic("Current week: 10% used"), RESULT_OK], "Current week: 10% used"),
+            # An inline skill echoes its expansion, then streams.
+            ("/debug say hi", [SYSTEM_INIT, skill_echo, text_delta("Hi"), RESULT_OK], "Hi"),
+        )
+        for command, messages, answer in cases:
+            with self.subTest(command=command):
+                emitted = []
+                bridge._emit_payload = emitted.append
+                turns = bridge.ClaudeTurns(Path("/repo"))
+                turns.command = command
+                for message in messages:
+                    turns.handle(message)
+
+                self.assertEqual(
+                    [(event.get("classes") or event["type"], event.get("text") if event.get("classes") != "done" else None)
+                     for event in emitted],
+                    [("prompt", command), ("turn", None), ("answer", answer), ("done", None), ("complete", None)],
+                )
+                self.assertIsNone(turns.command)
+                self.assertTrue(turns.idle())
+
+    def test_api_errors_show_once_as_errors(self):
+        """Scenario: Claude's synthetic API-error message is left to its error result."""
+        bridge = load_claude_bridge()
+        failure = synthetic("There's an issue with the selected model")
+        failure["error"] = "model_not_found"
+
+        _turns, emitted = self.run_turns(bridge, [replay("Hi"), failure, {
+            "type": "result", "subtype": "success", "is_error": True,
+            "result": "There's an issue with the selected model"}])
+
+        self.assertEqual([event.get("classes") or event["type"] for event in emitted],
+                         ["prompt", "turn", "error", "complete"])
 
     def test_steer_shows_inline_where_claude_takes_it(self):
         """Scenario: A steer Claude takes mid-turn is a line in that answer, not a new turn."""
@@ -1003,12 +1057,12 @@ class ClaudeBridgeBehaviorTest(unittest.TestCase):
               ("answer", None), ("done", None), ("complete", True)]),
         )
 
-        for compacting, messages, expected in cases:
+        for command, messages, expected in cases:
             with self.subTest(expected=expected[2]):
                 emitted = []
                 bridge._emit_payload = emitted.append
                 turns = bridge.ClaudeTurns(Path("/repo"))
-                turns.compacting = compacting
+                turns.command = command
                 for message in messages:
                     turns.handle(message)
 
@@ -1019,7 +1073,7 @@ class ClaudeBridgeBehaviorTest(unittest.TestCase):
                      for event in emitted],
                     expected,
                 )
-                self.assertIsNone(turns.compacting)
+                self.assertIsNone(turns.command)
                 self.assertTrue(turns.idle())
 
     def test_daemon_sends_compact_with_its_optional_focus(self):
@@ -1035,7 +1089,7 @@ class ClaudeBridgeBehaviorTest(unittest.TestCase):
             )
             await daemon.request({"command": "compact", "payload": {"text": focus}})
             daemon.idle_timer.cancel()
-            return daemon.turns.compacting
+            return daemon.turns.command
 
         self.assertEqual(asyncio.run(compact("keep the bridge")), "/compact keep the bridge")
         self.assertEqual(asyncio.run(compact("")), "/compact")
@@ -1195,6 +1249,14 @@ class ClaudeBridgeBehaviorTest(unittest.TestCase):
             {"type": "assistant", "message": {"content": [{"type": "text", "text": "Fixed.\n"}]}},
             {"type": "user", "message": {"content": "<local-command-stdout>Set model to `opus (claude-opus-5-5)`</local-command-stdout>"}},
             {"type": "user", "message": {"content": [{"type": "text", "text": "[Request interrupted by user]"}]}},
+            {"type": "user", "message": {"content": "<command-name>/usage</command-name>\n"
+                                                    "            <command-message>usage</command-message>\n"
+                                                    "            <command-args></command-args>"}},
+            {"type": "system", "subtype": "local_command",
+             "content": "<local-command-stdout>Current week: 10% used</local-command-stdout>"},
+            {"type": "user", "message": {"content": "<command-message>debug</command-message>\n"
+                                                    "<command-name>/debug</command-name>\n<command-args>say hi</command-args>"}},
+            {"type": "user", "message": {"content": "Why is <command-name>/x</command-name> stored?"}},
             {"type": "user", "origin": {"kind": "task-notification"}, "message": {
                 "content": "<task-notification>\n<summary>Task done</summary>\n</task-notification>"}},
         ]
@@ -1214,6 +1276,10 @@ class ClaudeBridgeBehaviorTest(unittest.TestCase):
                 ("tool", "Conversation compacted: 18,862 → 1,737 tokens"),
                 ("assistant", "Fixed."),
                 ("tool", "Set model to `opus (claude-opus-5-5)`"),
+                ("user", "/usage"),
+                ("assistant", "Current week: 10% used"),
+                ("user", "/debug say hi"),
+                ("user", "Why is <command-name>/x</command-name> stored?"),
                 ("user", "# Background update\n\nsource: Claude Code\n\n## message\nTask done"),
             ],
         )

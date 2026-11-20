@@ -90,7 +90,7 @@ Each review owns one hidden plain buffer containing staged and unstaged Magit se
 
 `C-c /` runs `/reset`, `/resume`, `/name`, `/tree`, or `/status`. These have Emacs-specific plumbing; adding upstream TUI commands does not automatically add them here. Resume uses the core's recency ordering. Status is a temporary popup.
 
-`C-c p` pastes saved prompt text for editing. Typed slash text is an ordinary prompt. File insertion uses completion and inserts a backtick-wrapped relative path.
+`C-c p` pastes saved prompt text for editing. Typed slash text is an ordinary prompt. Claude does not echo the slash commands it runs, so the bridge echoes the sent text itself, as for `/compact`; local commands and forked skills such as `/code-review` answer with one unstreamed `<synthetic>` message, shown as the answer. History shows their stored `system` `local_command` output as the answer and `<command-name>` records as the typed command. File insertion uses completion and inserts a backtick-wrapped relative path.
 
 The tree inspector derives from `special-mode`, not `tabulated-list-mode`. Open it in another window, stream compact rows without redrawing old rows, and load full payloads lazily for detail/search/prune. Include all message types, truncate lines even in split windows, use native line numbers and current-line highlighting, uppercase short roles, colored types, and muted previews.
 
