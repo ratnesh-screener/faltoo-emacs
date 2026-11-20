@@ -410,12 +410,22 @@ On a transcript `Agent:' line, open that sub-agent directly."
   "Append TEXT as a ROLE message to the workspace transcript.
 ROLE defaults to a user turn; a tool ROLE quotes TEXT after the last answer."
   (with-current-buffer (faltoo-chat-buffer workspace)
-    (when (and (markerp faltoo-chat-prompt-marker)
-               (string-empty-p (faltoo-chat--prompt-text)))
-      (faltoo-chat-clear-user-prompt workspace))
-    (let ((inhibit-read-only t))
-      (goto-char (point-max))
-      (faltoo-chat--insert-message `((role . ,(or role "user")) (text . ,text))))))
+    (let ((inhibit-read-only t)
+          (message `((role . ,(or role "user")) (text . ,text))))
+      (if (and (equal role "tool") (markerp faltoo-chat-prompt-heading-marker))
+          ;; An idle status line (e.g. a model switch) goes above the prompt's
+          ;; rule, so it is not sent as part of the prompt.
+          (save-excursion
+            (goto-char faltoo-chat-prompt-heading-marker)
+            (forward-line -1)
+            (faltoo-chat--insert-message message)
+            (insert "\n"))
+        ;; A user turn replaces an empty prompt; its answer restores it.
+        (when (and (markerp faltoo-chat-prompt-marker)
+                   (string-empty-p (faltoo-chat--prompt-text)))
+          (faltoo-chat-clear-user-prompt workspace))
+        (goto-char (point-max))
+        (faltoo-chat--insert-message message)))))
 
 (defun faltoo-chat-send ()
   "Send the current workspace transcript prompt."

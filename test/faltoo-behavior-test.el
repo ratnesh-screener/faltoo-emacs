@@ -2903,21 +2903,29 @@ removed")
     (funcall (cdr callbacks) t)))
 
 (ert-deftest faltoo-request-claude-status-lines-follow-the-last-answer-or-join-the-open-one ()
-  "Scenario: A model switch shows as a quoted line, never as a user turn."
+  "Scenario: A model switch shows as a quoted line, never as a user turn or prompt text."
   (faltoo-test--claude-workspace
    (lambda (workspace process _sent)
-     ;; Given an answered prompt.
+     ;; Given an answered prompt and a draft.
      (faltoo-request-message "question" nil nil nil workspace)
      (faltoo-test--claude-event workspace process 'type "prompt" 'text "question")
      (faltoo-test--claude-event workspace process 'type "turn" 'id "turn-1")
      (faltoo-test--claude-turn process "turn-1" "the answer")
+     (with-current-buffer (faltoo-test--chat-buffer-name)
+       (goto-char (point-max))
+       (insert "draft"))
 
-     ;; When Claude reports a switch while idle, it follows the last answer.
+     ;; When Claude reports switches while idle, they follow the last answer,
+     ;; above the prompt and its draft.
+     (faltoo-test--claude-event workspace process 'type "status" 'text "Set model to `fable`")
      (faltoo-test--claude-event workspace process 'type "status" 'text "Set model to `opus`")
      (with-current-buffer (faltoo-test--chat-buffer-name)
-       (should (string-match-p "the answer\n\n> Assistant took[^\n]*\n\n> Set model to `opus`\n\\'"
-                               (buffer-string)))
-       (should (= (how-many "^# User" (point-min) (point-max)) 1)))
+       (should (string-match-p
+                (concat "the answer\n\n> Assistant took[^\n]*\n\n> Set model to `fable`\n\n"
+                        "> Set model to `opus`\n\n---\n# User\n\ndraft\\'")
+                (buffer-string)))
+       (should (string= (faltoo-chat--prompt-text) "draft"))
+       (delete-region faltoo-chat-prompt-marker (point-max)))
 
      ;; When one arrives while an answer is open, it joins that answer.
      (faltoo-request-message "next" nil nil nil workspace)
