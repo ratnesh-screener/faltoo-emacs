@@ -73,7 +73,7 @@ Completion reloads only unmodified source buffers in that workspace. Leave unsav
 
 ## Review
 
-Review opens unstaged files one at a time in cached, generated read-only buffers. Keep the source major mode and full worktree context; insert removed rows inline and include already staged hunks. Generated buffers do not promise real-file xref/LSP support.
+Review opens unstaged files one at a time in cached, generated read-only buffers. Keep the source major mode and full worktree context; insert removed rows inline and include already staged hunks. Generated buffers do not promise real-file LSP support. Xref is the exception: a buffer-local backend asks the source buffer's own backend at the same worktree line and column, so `M-.`/`M-?` work and `M-,` returns to review. Deleted rows have no worktree position and are refused. The hidden source buffer never gets a window, so a deferred `lsp-mode` is started on the first lookup.
 
 - Green/red backgrounds mark added/removed lines; muted blue marks staged rows. Low-priority background-only overlays preserve syntax colors, selection, and comments.
 - The `file` command classifies content before visiting sources. Non-text files show their path; supported images also display inline. Cache type for the buffer's lifetime.

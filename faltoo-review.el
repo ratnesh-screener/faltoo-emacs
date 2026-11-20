@@ -4,6 +4,7 @@
 (require 'eieio)
 (require 'color)
 (require 'image)
+(require 'xref)
 (require 'magit)
 (require 'faltoo-core)
 (require 'faltoo-bridge)
@@ -11,6 +12,9 @@
 (require 'faltoo-ask)
 
 (declare-function magit-apply-patch "magit-apply")
+(declare-function lsp "lsp-mode")
+(declare-function lsp-feature? "lsp-mode")
+(defvar lsp--buffer-deferred)
 (declare-function magit-apply--adjust-hunk-new-starts "magit-apply")
 (defvar magit-root-section)
 
@@ -103,7 +107,51 @@
   :lighter (:eval (faltoo-review-lighter))
   :keymap faltoo-review-mode-map
   (setq buffer-read-only faltoo-review-mode
-        header-line-format (and faltoo-review-mode (faltoo-review-header-line))))
+        header-line-format (and faltoo-review-mode (faltoo-review-header-line)))
+  (if faltoo-review-mode
+      (add-hook 'xref-backend-functions #'faltoo-review--xref-backend nil t)
+    (remove-hook 'xref-backend-functions #'faltoo-review--xref-backend t)))
+
+(defun faltoo-review--xref-backend ()
+  "Answer xref in review buffers by asking the source buffer."
+  'faltoo-review)
+
+(cl-defmethod xref-backend-identifier-at-point ((_backend (eql faltoo-review)))
+  (when-let* ((symbol (thing-at-point 'symbol t)))
+    ;; Worktree rows keep their text, so line and column carry over to the source.
+    (if (eq (get-text-property (point) 'faltoo-review-line-type) 'delete)
+        symbol
+      (propertize symbol 'faltoo-review-position
+                  (cons (get-text-property (point) 'faltoo-review-file-line)
+                        (current-column))))))
+
+(cl-defmethod xref-backend-identifier-completion-table ((_backend (eql faltoo-review)))
+  nil)
+
+(defun faltoo-review--source-xref (identifier method)
+  "Call xref METHOD in the source buffer where IDENTIFIER sits in the worktree."
+  (let ((position (or (get-text-property 0 'faltoo-review-position identifier)
+                      (user-error "Only symbols on worktree lines can be looked up"))))
+    (with-current-buffer (find-file-noselect faltoo-review-source-file)
+      ;; lsp-deferred waits for a window, which this hidden buffer never gets.
+      (when (and (bound-and-true-p lsp--buffer-deferred)
+                 (not (bound-and-true-p lsp-mode)))
+        (lsp)
+        (with-timeout (10 (user-error "LSP is still starting; try again"))
+          (while (not (lsp-feature? "textDocument/definition"))
+            (accept-process-output nil 0.05))))
+      (save-excursion
+        (goto-char (point-min))
+        (forward-line (1- (car position)))
+        (move-to-column (cdr position))
+        (let ((backend (xref-find-backend)))
+          (funcall method backend (xref-backend-identifier-at-point backend)))))))
+
+(cl-defmethod xref-backend-definitions ((_backend (eql faltoo-review)) identifier)
+  (faltoo-review--source-xref identifier #'xref-backend-definitions))
+
+(cl-defmethod xref-backend-references ((_backend (eql faltoo-review)) identifier)
+  (faltoo-review--source-xref identifier #'xref-backend-references))
 
 (defun faltoo-review-buffer-name (file)
   "Return the generated review buffer name for FILE."

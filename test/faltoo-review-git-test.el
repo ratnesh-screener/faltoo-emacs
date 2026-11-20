@@ -156,6 +156,48 @@
            (should (equal (magit-git-output "show" ":sample.txt") base)))
          (should (equal (with-temp-buffer (insert-file-contents file) (buffer-string)) changed)))))))
 
+(defvar faltoo-git-test--asked nil
+  "Source position and identifier the fake source xref backend was asked about.")
+
+(defun faltoo-git-test--source-backend () 'faltoo-git-test)
+
+(cl-defmethod xref-backend-identifier-at-point ((_backend (eql faltoo-git-test)))
+  (thing-at-point 'symbol t))
+
+(cl-defmethod xref-backend-definitions ((_backend (eql faltoo-git-test)) identifier)
+  (setq faltoo-git-test--asked (list (line-number-at-pos) (current-column) identifier))
+  (list (xref-make "definition" (xref-make-buffer-location (current-buffer) (point-min)))))
+
+(ert-deftest faltoo-git-review-finds-definitions-through-the-source-buffer ()
+  "Scenario: M-. asks the source buffer's backend at the same worktree spot; M-, comes back."
+  (faltoo-git-test--with-review
+   "def helper():\n    pass\n" "def helper():\n    pass\n\nvalue = helper()\n"
+   (lambda (file)
+     (with-current-buffer (find-file-noselect file)
+       (add-hook 'xref-backend-functions #'faltoo-git-test--source-backend nil t))
+     (setq faltoo-git-test--asked nil)
+     ;; Given point on a symbol in an added row, below an inserted blank row.
+     (faltoo-git-test--select "value = helper()" nil)
+     (search-forward "help")
+     (let ((review (current-buffer)))
+       ;; When finding its definition.
+       (xref-find-definitions (xref-backend-identifier-at-point (xref-find-backend)))
+
+       ;; Then the source backend answered at the same line and column, and xref jumped.
+       (should (equal faltoo-git-test--asked '(4 12 "helper")))
+       (should (eq (current-buffer) (find-buffer-visiting file)))
+       (xref-go-back)
+       (should (eq (current-buffer) review))
+       (should (looking-at "er()")))
+
+     ;; Deleted rows are not in the worktree, so they have nothing to ask about.
+     (write-region "def helper():\n" nil file nil 'silent)
+     (faltoo-vc-refresh)
+     (faltoo-git-test--select "    pass" nil)
+     (search-forward "pa")
+     (should-error (xref-find-definitions (xref-backend-identifier-at-point (xref-find-backend)))
+                   :type 'user-error))))
+
 (ert-deftest faltoo-git-review-git-actions-run-hooks-and-refresh-once ()
   "Scenario: Hunk and file actions retain native hooks and refresh Magit only once."
   (dolist (scope '(hunk file))

@@ -39,7 +39,7 @@ Shared UI belongs in UI/compose; shared stream behavior belongs in request. Do n
 - Workspace is Git root or current folder; generic chat has its own fixed directory. Popups retain the originating workspace.
 - Requests, queues, and pending comments are workspace-scoped. Source/review comments share canonical file identity and survive stopping review.
 - Ask rebuilds from the current full-line selection. Last-response follow-up drafts survive close/reopen.
-- Review buffers are generated and read-only; they do not promise real-file LSP parity. Source buffers remain editable.
+- Review buffers are generated and read-only; they do not promise real-file LSP parity. Xref delegates to the source buffer. Source buffers remain editable.
 - Git colors affect backgrounds only; selection, syntax, and comments stay visible.
 - Review owns hidden Magit diff buffers; rendering and staging share their sections. Kill backing buffers with their review.
 - Git actions rebuild review state from the index/worktree. Never toggle staged flags or apply stored zero-context patches. Magit hunks use three context lines.
