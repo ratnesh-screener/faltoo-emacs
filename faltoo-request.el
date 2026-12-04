@@ -10,55 +10,27 @@
 (require 'faltoo-faces)
 (require 'faltoo-compose)
 
-(defvar faltoo-request-start-times (make-hash-table :test #'equal))
-(defvar faltoo-request-rate-limits (make-hash-table :test #'equal))
 (defvar faltoo-request-processes (make-hash-table :test #'equal))
 (defvar faltoo-request-cancelled (make-hash-table :test #'equal))
 (defvar faltoo-request-stream-flush-delay 0.05)
-(defvar faltoo-request-pending-answer-chunks (make-hash-table :test #'equal))
-(defvar faltoo-request-pending-popup-buffers (make-hash-table :test #'equal))
-(defvar faltoo-request-stream-flush-timers (make-hash-table :test #'equal))
+(defvar faltoo-request-pending (make-hash-table :test #'equal)
+  "Per workspace, answer text not yet shown: (TIMER POPUP-BUFFER . CHUNKS).
+Chunks are batched, newest first, so fast streams redraw once per delay.")
 (defvar faltoo-request-claude-prompts (make-hash-table :test #'equal)
   "Queue entry each Claude workspace sent whose turn has not started.")
-
-(defun faltoo-request--event-text (event)
-  (or (alist-get 'text event) ""))
-
-(defconst faltoo-request--hook-feedback-separator "────────────────")
-
-(defun faltoo-request--event-class (event)
-  (or (alist-get 'classes event) (alist-get 'type event) ""))
-
-(defun faltoo-request--hook-feedback-block (text)
-  (string-join (list faltoo-request--hook-feedback-separator
-                     (string-trim text)
-                     faltoo-request--hook-feedback-separator)
-               "
-"))
 
 (defun faltoo-request-ensure-idle (&optional workspace)
   "Signal when another Faltoo request is already running for WORKSPACE."
   (when (faltoo-workspace-submitting-p (or workspace (faltoo-workspace)))
     (user-error "Faltoo request already running for this workspace")))
 
-(defun faltoo-request--clear-pending-answer (workspace)
-  "Clear queued answer chunks for WORKSPACE."
-  (when-let ((timer (gethash workspace faltoo-request-stream-flush-timers)))
-    (cancel-timer timer))
-  (remhash workspace faltoo-request-stream-flush-timers)
-  (remhash workspace faltoo-request-pending-answer-chunks)
-  (remhash workspace faltoo-request-pending-popup-buffers))
-
 (defun faltoo-request--flush-answer (workspace)
-  "Flush queued answer chunks for WORKSPACE into visible buffers."
-  (when-let ((timer (gethash workspace faltoo-request-stream-flush-timers)))
-    (cancel-timer timer))
-  (remhash workspace faltoo-request-stream-flush-timers)
-  (when-let ((chunks (gethash workspace faltoo-request-pending-answer-chunks)))
-    (let ((text (mapconcat #'identity (nreverse chunks) ""))
-          (popup-buffer (gethash workspace faltoo-request-pending-popup-buffers)))
-      (remhash workspace faltoo-request-pending-answer-chunks)
-      (remhash workspace faltoo-request-pending-popup-buffers)
+  "Show WORKSPACE's batched answer text in its transcript and popup."
+  (when-let* ((pending (gethash workspace faltoo-request-pending)))
+    (remhash workspace faltoo-request-pending)
+    (cancel-timer (car pending))
+    (let ((text (apply #'concat (reverse (cddr pending))))
+          (popup-buffer (cadr pending)))
       (puthash workspace (concat (or (gethash workspace faltoo-last-assistant-messages) "") text)
                faltoo-last-assistant-messages)
       (when (buffer-live-p popup-buffer)
@@ -66,17 +38,13 @@
       (faltoo-chat-append-stream text workspace))))
 
 (defun faltoo-request--queue-answer (workspace popup-buffer text)
-  "Queue answer TEXT for batched UI flushing."
-  (puthash workspace
-           (cons text (gethash workspace faltoo-request-pending-answer-chunks))
-           faltoo-request-pending-answer-chunks)
-  (when popup-buffer
-    (puthash workspace popup-buffer faltoo-request-pending-popup-buffers))
-  (unless (gethash workspace faltoo-request-stream-flush-timers)
-    (puthash workspace
-             (run-at-time faltoo-request-stream-flush-delay nil
-                          #'faltoo-request--flush-answer workspace)
-             faltoo-request-stream-flush-timers)))
+  "Batch answer TEXT for WORKSPACE; the first chunk starts the flush timer."
+  (let ((pending (or (gethash workspace faltoo-request-pending)
+                     (list (run-at-time faltoo-request-stream-flush-delay nil
+                                        #'faltoo-request--flush-answer workspace)
+                           popup-buffer))))
+    (puthash workspace (append (list (car pending) popup-buffer text) (cddr pending))
+             faltoo-request-pending)))
 
 (defun faltoo-request-cancel (&optional workspace)
   "Cancel the running Faltoo request for WORKSPACE."
@@ -89,85 +57,72 @@
     (faltoo-queue-pause target)
     (faltoo-bridge-cancel-stream process)))
 
-(defun faltoo-request--route-event (event workspace popup-buffer on-submitted)
-  (let ((class (faltoo-request--event-class event))
-        (text (faltoo-request--event-text event)))
-    (cond
-     ((string= class "answer")
-      (faltoo-request--queue-answer workspace popup-buffer text))
-     ((string= class "rate-limit")
-      (puthash workspace text faltoo-request-rate-limits)
-      (puthash workspace text faltoo-last-rate-limits))
-     ((string= class "error")
-      (faltoo-request--flush-answer workspace)
-      (when popup-buffer
-        (faltoo-popup-append-stream-block popup-buffer (format "Error: %s" (string-trim text))
-                                          'faltoo-chat-error-face))
-      (faltoo-chat-append-stream-block (format "Error: %s" (string-trim text))
-                                       'faltoo-chat-error-face workspace))
-     ((member class '("status" "tool" "hook-feedback"))
-      (faltoo-request--flush-answer workspace)
-      (when (and on-submitted (string-prefix-p "Submitted" text))
-        (funcall on-submitted))
-      (if (string= class "hook-feedback")
-          (let ((feedback (faltoo-request--hook-feedback-block text)))
-            (when popup-buffer
-              (faltoo-popup-append-stream-block popup-buffer feedback 'faltoo-chat-hook-feedback-face))
-            (faltoo-chat-append-stream-block feedback 'faltoo-chat-hook-feedback-face workspace))
-        (let ((summary (faltoo-compose-tool-summary text)))
-          (when popup-buffer
-            (faltoo-popup-append-stream-block popup-buffer summary 'faltoo-chat-tool-face))
-          (faltoo-chat-append-stream-block summary 'faltoo-chat-tool-face workspace))))
-     ((string= class "done")
-      (faltoo-request--flush-answer workspace)))))
+(defun faltoo-request--block (workspace popup-buffer text face)
+  "Show stream TEXT as a quoted block in WORKSPACE's transcript and POPUP-BUFFER."
+  (faltoo-request--flush-answer workspace)
+  (when popup-buffer
+    (faltoo-popup-append-stream-block popup-buffer text face))
+  (faltoo-chat-append-stream-block text face workspace))
 
-(defun faltoo-request-stream (args payload chat-title &optional popup-buffer on-submitted on-done)
+(defun faltoo-request--route-event (event workspace popup-buffer)
+  (let ((text (or (alist-get 'text event) "")))
+    (pcase (or (alist-get 'classes event) (alist-get 'type event))
+      ("answer" (faltoo-request--queue-answer workspace popup-buffer text))
+      ("rate-limit" (puthash workspace text faltoo-last-rate-limits))
+      ("error" (faltoo-request--block workspace popup-buffer (format "Error: %s" (string-trim text))
+                                      'faltoo-chat-error-face))
+      ("hook-feedback" (faltoo-request--block workspace popup-buffer
+                                              (faltoo-chat--format-hook-feedback text)
+                                              'faltoo-chat-hook-feedback-face))
+      ((or "status" "tool") (faltoo-request--block workspace popup-buffer
+                                                   (faltoo-compose-tool-summary text)
+                                                   'faltoo-chat-tool-face))
+      ("done" (faltoo-request--flush-answer workspace)))))
+
+(defun faltoo-request-stream (args payload &optional popup-buffer on-done)
   "Run Faltoo bridge ARGS with PAYLOAD and route stream output."
   (faltoo-request-ensure-idle (alist-get 'workspace payload))
   (faltoo-request--stream
-   (alist-get 'workspace payload) chat-title popup-buffer on-submitted on-done
+   (alist-get 'workspace payload) popup-buffer on-done
    (lambda (on-event on-finish)
      (faltoo-bridge-stream args payload on-event on-finish))))
 
-(defun faltoo-request--stream (workspace chat-title popup-buffer on-submitted on-done start)
+(defun faltoo-request--stream (workspace popup-buffer on-done start)
   "Route WORKSPACE stream output from the process START returns.
 START is called with the event and completion callbacks."
-  (faltoo-set-workspace-submitting workspace t)
-  (puthash workspace (float-time) faltoo-request-start-times)
-  (remhash workspace faltoo-request-rate-limits)
-  (faltoo-request--clear-pending-answer workspace)
-  (puthash workspace "" faltoo-last-assistant-messages)
-  (when popup-buffer
-    (faltoo-popup-start-stream popup-buffer))
-  (faltoo-chat-start-stream "Assistant · answering" workspace)
-  (let ((process
-         (funcall
-          start
-          (lambda (event)
-            (faltoo-request--route-event event workspace popup-buffer on-submitted))
-          (lambda (ok)
-            (let ((elapsed (- (float-time) (gethash workspace faltoo-request-start-times)))
-                  (rate-limit (gethash workspace faltoo-request-rate-limits))
-                  (cancelled (gethash workspace faltoo-request-cancelled)))
-              (remhash workspace faltoo-request-start-times)
-              (remhash workspace faltoo-request-rate-limits)
-              (remhash workspace faltoo-request-processes)
-              (remhash workspace faltoo-request-cancelled)
-              (faltoo-set-workspace-submitting workspace nil)
-              (faltoo-request--flush-answer workspace)
-              (faltoo-reload-workspace-buffers workspace)
-              (faltoo-chat-finish-stream workspace elapsed rate-limit)
-              (when (and ok popup-buffer rate-limit)
-                (faltoo-popup-append popup-buffer (format "\n\n> %s\n" rate-limit) t))
-              (when on-done (funcall on-done (and ok (not cancelled))))
-              (if (and ok (not cancelled))
-                  (progn
-                    (ding)
-                    (faltoo-request-consume-queue workspace))
-                (faltoo-queue-pause workspace)))))))
-    (when (faltoo-workspace-submitting-p workspace)
-      (puthash workspace process faltoo-request-processes))))
-
+  (let ((started (float-time))
+        rate-limit)
+    (faltoo-set-workspace-submitting workspace t)
+    (puthash workspace "" faltoo-last-assistant-messages)
+    (when popup-buffer
+      (faltoo-popup-start-stream popup-buffer))
+    (faltoo-chat-start-stream "Assistant · answering" workspace)
+    (let ((process
+           (funcall
+            start
+            (lambda (event)
+              ;; The footer shows this answer's rate limit, if it reported one.
+              (when (equal (alist-get 'classes event) "rate-limit")
+                (setq rate-limit (alist-get 'text event)))
+              (faltoo-request--route-event event workspace popup-buffer))
+            (lambda (ok)
+              (let ((cancelled (gethash workspace faltoo-request-cancelled)))
+                (remhash workspace faltoo-request-processes)
+                (remhash workspace faltoo-request-cancelled)
+                (faltoo-set-workspace-submitting workspace nil)
+                (faltoo-request--flush-answer workspace)
+                (faltoo-reload-workspace-buffers workspace)
+                (faltoo-chat-finish-stream workspace (- (float-time) started) rate-limit)
+                (when (and ok popup-buffer rate-limit)
+                  (faltoo-popup-append popup-buffer (format "\n\n> %s\n" rate-limit) t))
+                (when on-done (funcall on-done (and ok (not cancelled))))
+                (if (and ok (not cancelled))
+                    (progn
+                      (ding)
+                      (faltoo-request-consume-queue workspace))
+                  (faltoo-queue-pause workspace)))))))
+      (when (faltoo-workspace-submitting-p workspace)
+        (puthash workspace process faltoo-request-processes)))))
 
 (defun faltoo-request--group-review-comments (comments)
   "Group review COMMENTS by filename while preserving submission order."
@@ -253,16 +208,14 @@ START is called with the event and completion callbacks."
           (faltoo-request-stream
            (list "append-message")
            (list (cons 'workspace workspace) (cons 'text text))
-           "Submitting queued message..."
-           (plist-get entry :popup-buffer) nil (plist-get entry :on-done)))))))
+           (plist-get entry :popup-buffer) (plist-get entry :on-done)))))))
 
 (defun faltoo-request-claude-submit (workspace entry)
   "Show ENTRY's :text and send it to WORKSPACE's Claude daemon.
 The section opens now; the turn after Claude echoes it streams into it."
   (faltoo-chat-append-message (plist-get entry :text) workspace)
   (faltoo-request--stream
-   workspace "Submitting queued message..."
-   (plist-get entry :popup-buffer) nil (plist-get entry :on-done)
+   workspace (plist-get entry :popup-buffer) (plist-get entry :on-done)
    (lambda (on-event on-done)
      (puthash workspace (plist-put entry :callbacks (cons on-event on-done))
               faltoo-request-claude-prompts)
@@ -291,7 +244,7 @@ without a prompt echo was started by Claude and follows its notification."
          (faltoo-chat-append-message (alist-get 'text event) workspace)))
       ("status"
        (if (faltoo-workspace-submitting-p workspace)
-           (faltoo-request--route-event `((classes . "status") ,(assq 'text event)) workspace nil nil)
+           (faltoo-request--route-event `((classes . "status") ,(assq 'text event)) workspace nil)
          (faltoo-chat-append-message (alist-get 'text event) workspace "tool")))
       ("notification"
        ;; A sent prompt's section is already open; its heading would split it.
@@ -307,11 +260,11 @@ without a prompt echo was started by Claude and follows its notification."
           ((faltoo-workspace-submitting-p workspace)
            ;; Claude's own turn raced a sent prompt: stream into its open section.
            (faltoo-bridge-attach process id
-                                 (lambda (event) (faltoo-request--route-event event workspace nil nil))
+                                 (lambda (event) (faltoo-request--route-event event workspace nil))
                                  #'ignore))
           (t
            (faltoo-request--stream
-            workspace "Background update" nil nil nil
+            workspace nil nil
             (lambda (on-event on-done)
               (faltoo-bridge-attach process id on-event on-done))))))))))
 

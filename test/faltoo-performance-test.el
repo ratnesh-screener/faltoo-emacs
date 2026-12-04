@@ -262,7 +262,7 @@
                0.25
                (lambda ()
                  (dotimes (_ 1000)
-                   (faltoo-request--route-event '((classes . "answer") (text . "x")) (faltoo-workspace) popup nil)))))
+                   (faltoo-request--route-event '((classes . "answer") (text . "x")) (faltoo-workspace) popup)))))
             (should (= fontify-calls 0))))
       (when (get-buffer popup) (kill-buffer popup))
       (let ((chat-buffer-name (faltoo-chat-buffer-name-for (faltoo-workspace))))

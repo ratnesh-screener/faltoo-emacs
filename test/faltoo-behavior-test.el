@@ -339,8 +339,7 @@
    '("one")
    (lambda (_file _root)
      (faltoo-test--kill-chat-buffer)
-     (let ((times '(10.0 30.0))
-           (faltoo-request-start-times (make-hash-table :test #'equal)))
+     (let ((times '(10.0 30.0)))
        ;; Given request timing is deterministic.
        (cl-letf (((symbol-function 'float-time)
                   (lambda () (or (pop times) 30.0)))
@@ -364,8 +363,6 @@
    (lambda (_file _root)
      (faltoo-test--kill-chat-buffer)
      (let ((times '(10.0 30.0))
-           (faltoo-request-start-times (make-hash-table :test #'equal))
-           (faltoo-request-rate-limits (make-hash-table :test #'equal))
            (faltoo-last-rate-limits (make-hash-table :test #'equal)))
        ;; Given the bridge emits the Codex remaining limit during streaming.
        (cl-letf (((symbol-function 'float-time)
@@ -2505,29 +2502,29 @@ Keep the flow minimal.")
           (faltoo-request--route-event
            '((classes . "answer") (text . "I will inspect it.
 
-")) workspace nil nil)
+")) workspace nil)
           (faltoo-request--route-event
            '((classes . "thinking") (text . "Reasoning summary: check the architecture.
 
 "))
-           workspace nil nil)
+           workspace nil)
           (faltoo-request--route-event
-           '((classes . "tool") (text . "Shell: inspect repository")) workspace nil nil)
+           '((classes . "tool") (text . "Shell: inspect repository")) workspace nil)
           (faltoo-request--route-event
-           '((classes . "tool") (text . "Web search: relevant API")) workspace nil nil)
+           '((classes . "tool") (text . "Web search: relevant API")) workspace nil)
           (faltoo-request--route-event
            '((classes . "tool")
              (text . "load_skill
 {\"skill_name\": \"browser-use\"}"))
-           workspace nil nil)
+           workspace nil)
           (faltoo-request--route-event
            '((classes . "answer") (text . "The tools confirm the current flow."))
-           workspace nil nil)
+           workspace nil)
           (faltoo-request--route-event
-           `((classes . "hook-feedback") (text . ,feedback)) workspace nil nil)
+           `((classes . "hook-feedback") (text . ,feedback)) workspace nil)
           (faltoo-request--route-event
            '((classes . "answer") (text . "The implementation looks correct."))
-           workspace nil nil)
+           workspace nil)
           (faltoo-request--flush-answer workspace)
           (faltoo-chat-finish-stream workspace)
           (with-current-buffer (faltoo-chat-buffer workspace)
@@ -2556,7 +2553,7 @@ Keep the flow minimal.")
 
           ;; Then reloading reproduces the minimal live transcript exactly.
           (should (equal loaded live)))
-      (faltoo-request--clear-pending-answer workspace)
+      (faltoo-request--flush-answer workspace)
       (when (get-buffer (faltoo-chat-buffer-name-for workspace))
         (kill-buffer (faltoo-chat-buffer-name-for workspace)))
       (delete-directory workspace t))))
@@ -2904,8 +2901,7 @@ removed")
    '("one")
    (lambda (_file _root)
      (faltoo-test--kill-chat-buffer)
-     (let ((popup (faltoo-popup-buffer "*Faltoo Test Popup*" #'faltoo-ask-mode))
-           (faltoo-request-rate-limits (make-hash-table :test #'equal)))
+     (let ((popup (faltoo-popup-buffer "*Faltoo Test Popup*" #'faltoo-ask-mode)))
        (with-current-buffer popup (erase-buffer))
 
        ;; Given an Ask response receives a rate-limit event.
@@ -3537,9 +3533,9 @@ removed")
                    (lambda (_buffer text) (push text popup-appends))))
 
           ;; When several answer chunks arrive before the flush timer runs.
-          (faltoo-request--route-event '((classes . "answer") (text . "one")) workspace popup nil)
-          (faltoo-request--route-event '((classes . "answer") (text . " two")) workspace popup nil)
-          (faltoo-request--route-event '((classes . "answer") (text . " three")) workspace popup nil)
+          (faltoo-request--route-event '((classes . "answer") (text . "one")) workspace popup)
+          (faltoo-request--route-event '((classes . "answer") (text . " two")) workspace popup)
+          (faltoo-request--route-event '((classes . "answer") (text . " three")) workspace popup)
 
           ;; Then the transcript and popup are not mutated per chunk.
           (should-not chat-appends)
@@ -3551,7 +3547,7 @@ removed")
           ;; Then each UI gets one combined append.
           (should (equal chat-appends '("one two three")))
           (should (equal popup-appends '("one two three"))))
-      (faltoo-request--clear-pending-answer workspace)
+      (faltoo-request--flush-answer workspace)
       (when (buffer-live-p popup) (kill-buffer popup)))))
 
 (ert-deftest faltoo-request-renders-status-events-as-compact-quotes ()
@@ -3561,8 +3557,8 @@ removed")
   (faltoo-chat-start-stream "Assistant · answering")
 
   ;; When status events are routed into the transcript.
-  (faltoo-request--route-event '((classes . "status") (text . "first block")) (faltoo-workspace) nil nil)
-  (faltoo-request--route-event '((classes . "tool") (text . "second block")) (faltoo-workspace) nil nil)
+  (faltoo-request--route-event '((classes . "status") (text . "first block")) (faltoo-workspace) nil)
+  (faltoo-request--route-event '((classes . "tool") (text . "second block")) (faltoo-workspace) nil)
 
   ;; Then status/tool blocks are quoted without blank lines between them and have a tool face.
   (with-current-buffer (faltoo-test--chat-buffer-name)
@@ -3580,10 +3576,10 @@ removed")
   (faltoo-test--kill-chat-buffer)
   ;; Given assistant text has started streaming without a trailing newline.
   (faltoo-chat-start-stream "Assistant · answering")
-  (faltoo-request--route-event '((classes . "answer") (text . "I will inspect this.")) (faltoo-workspace) nil nil)
+  (faltoo-request--route-event '((classes . "answer") (text . "I will inspect this.")) (faltoo-workspace) nil)
 
   ;; When a tool call follows that assistant text.
-  (faltoo-request--route-event '((classes . "tool") (text . "Shell: inspect files")) (faltoo-workspace) nil nil)
+  (faltoo-request--route-event '((classes . "tool") (text . "Shell: inspect files")) (faltoo-workspace) nil)
 
   ;; Then the transcript starts the tool quote on a fresh line.
   (with-current-buffer (faltoo-test--chat-buffer-name)
@@ -3653,11 +3649,11 @@ removed")
   (faltoo-test--kill-chat-buffer)
   ;; Given tool/status blocks are already in the streaming assistant section.
   (faltoo-chat-start-stream "Assistant · answering")
-  (faltoo-request--route-event '((classes . "status") (text . "first block")) (faltoo-workspace) nil nil)
-  (faltoo-request--route-event '((classes . "tool") (text . "second block")) (faltoo-workspace) nil nil)
+  (faltoo-request--route-event '((classes . "status") (text . "first block")) (faltoo-workspace) nil)
+  (faltoo-request--route-event '((classes . "tool") (text . "second block")) (faltoo-workspace) nil)
 
   ;; When final answer text starts streaming and the batched answer flushes.
-  (faltoo-request--route-event '((classes . "answer") (text . "final answer")) (faltoo-workspace) nil nil)
+  (faltoo-request--route-event '((classes . "answer") (text . "final answer")) (faltoo-workspace) nil)
   (faltoo-request--flush-answer (faltoo-workspace))
 
   ;; Then the compact tool block is separated from the final answer body.
@@ -3676,7 +3672,7 @@ removed")
 
     (faltoo-request--route-event
      `((classes . "tool") (text . ,(car case)))
-     (faltoo-workspace) nil nil)
+     (faltoo-workspace) nil)
 
     (with-current-buffer (faltoo-test--chat-buffer-name)
       (should (string-match-p (regexp-quote (cadr case)) (buffer-string)))
@@ -3692,7 +3688,7 @@ removed")
   (faltoo-request--route-event
    '((classes . "tool")
      (text . "**Shell:** inspect files\n\n<!-- shell-command -->\n\nsed -n '1,999p' giant-file.el"))
-   (faltoo-workspace) nil nil)
+   (faltoo-workspace) nil)
 
   ;; Then only the truncated summary is shown.
   (with-current-buffer (faltoo-test--chat-buffer-name)
@@ -3710,7 +3706,7 @@ removed")
   ;; When a hook-feedback event is routed into the transcript.
   (faltoo-request--route-event
    '((classes . "hook-feedback") (text . "Hook feedback body"))
-   (faltoo-workspace) nil nil)
+   (faltoo-workspace) nil)
 
   ;; Then it is quoted and highlighted separately from tool calls.
   (with-current-buffer (faltoo-test--chat-buffer-name)
@@ -3735,7 +3731,7 @@ removed")
   (faltoo-request--route-event
    '((classes . "hook-feedback")
      (text . "## Refactor Code hook feedback\n\nline 1\nline 2\nline 3\nline 4\nline 5\nline 6"))
-   (faltoo-workspace) nil nil)
+   (faltoo-workspace) nil)
 
   ;; Then the full Markdown is quoted, untruncated, and wrapped as its own block.
   (with-current-buffer (faltoo-test--chat-buffer-name)
@@ -3753,15 +3749,15 @@ removed")
   (faltoo-test--kill-chat-buffer)
   ;; Given assistant text already streamed before hook feedback.
   (faltoo-chat-start-stream "Assistant · answering")
-  (faltoo-request--route-event '((classes . "answer") (text . "Previous answer.")) (faltoo-workspace) nil nil)
+  (faltoo-request--route-event '((classes . "answer") (text . "Previous answer.")) (faltoo-workspace) nil)
   (faltoo-request--flush-answer (faltoo-workspace))
 
   ;; When hook feedback arrives and follow-up assistant text starts.
   (faltoo-request--route-event
    '((classes . "hook-feedback")
      (text . "## Refactor Code hook feedback\n\nFull feedback."))
-   (faltoo-workspace) nil nil)
-  (faltoo-request--route-event '((classes . "answer") (text . "Hook fired and returned feedback.")) (faltoo-workspace) nil nil)
+   (faltoo-workspace) nil)
+  (faltoo-request--route-event '((classes . "answer") (text . "Hook fired and returned feedback.")) (faltoo-workspace) nil)
   (faltoo-request--flush-answer (faltoo-workspace))
 
   ;; Then the hook feedback is separated from both assistant sections.
@@ -5458,8 +5454,6 @@ old three
    (lambda (_file root)
      (let ((faltoo-submitting-workspaces (make-hash-table :test #'equal))
            (faltoo-request-processes (make-hash-table :test #'equal))
-           (faltoo-request-start-times (make-hash-table :test #'equal))
-           (faltoo-request-rate-limits (make-hash-table :test #'equal))
            (faltoo-request-cancelled (make-hash-table :test #'equal))
            (faltoo-queue-paused-workspaces (make-hash-table :test #'equal))
            calls completions)
