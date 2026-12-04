@@ -653,6 +653,27 @@
         (when (process-live-p process)
           (delete-process process))))))
 
+(ert-deftest faltoo-bridge-oneshot-stream-parses-lines-and-reports-failures ()
+  "Scenario: One-shot bridge processes yield one event per JSON line, then their outcome."
+  (pcase-dolist (`(,script ,expected-events ,expected-ok)
+                  '(;; Lines split across writes, with a blank line between.
+                    ("printf '{\"a\":'; sleep 0.1; printf '1}\\n\\n{\"b\":2}\\n'"
+                     (((a . 1)) ((b . 2))) t)
+                    ;; A failure reports its stderr as an error event.
+                    ("echo boom >&2; exit 3"
+                     (((classes . "error") (text . "boom"))) nil)))
+    (let (events outcome done)
+      (cl-letf (((symbol-function 'faltoo-bridge--command)
+                 (lambda (_args _workspace) (list "sh" "-c" script)))
+                ((symbol-function 'message) #'ignore))
+        (faltoo-bridge--oneshot-stream '("x") '((workspace . "/repo/"))
+                                       (lambda (event) (push event events))
+                                       (lambda (ok) (setq outcome ok done t)))
+        (with-timeout (5 (ert-fail "bridge process never finished"))
+          (while (not done) (accept-process-output nil 0.05))))
+      (should (equal (nreverse events) expected-events))
+      (should (eq outcome expected-ok)))))
+
 (ert-deftest faltoo-bridge-claude-session-switch-restarts-daemon ()
   "Scenario: /reset and /resume restart only a Claude workspace's daemon."
   (dolist (case '((claude t) ("faltoobot" nil)))

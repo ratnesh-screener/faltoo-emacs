@@ -45,7 +45,6 @@ A compaction resets them; Claude itself auto-compacts near its limit."
   :type 'integer
   :group 'faltoo)
 
-(defconst faltoo-bridge--cache-miss (make-symbol "faltoo-cache-miss"))
 (defvar faltoo-bridge-websocket-enabled-cache (make-hash-table :test #'equal))
 (defvar faltoo-bridge-daemons (make-hash-table :test #'equal))
 (defvar faltoo-bridge-daemon-idle-timers (make-hash-table :test #'equal))
@@ -56,7 +55,6 @@ A compaction resets them; Claude itself auto-compacts near its limit."
 EVENT confirms a sent prompt, echoes it, notifies, or starts a turn.")
 (defvar faltoo-bridge-daemon-exit-hook nil
   "Functions called with WORKSPACE and its stderr text when its daemon exits.")
-(defconst faltoo-bridge--daemon-commands '("append-message"))
 
 (defun faltoo-bridge-command-for-workspace (&optional workspace)
   "Return the active Faltoo command for WORKSPACE."
@@ -163,22 +161,30 @@ EVENT confirms a sent prompt, echoes it, notifies, or starts a turn.")
   (json-parse-string (faltoo-bridge-call-raw args input workspace)
                      :object-type 'alist :array-type 'list))
 
+(defun faltoo-bridge-call (command workspace &optional payload)
+  "Run bridge COMMAND for WORKSPACE with PAYLOAD on stdin; return its JSON reply."
+  (faltoo-bridge-call-json (list command "--workspace" workspace)
+                           (and payload (json-serialize payload)) workspace))
+
 
 (defun faltoo-bridge-websocket-enabled-p (workspace)
   "Return non-nil when WORKSPACE should use the persistent websocket bridge."
-  (let ((cached (gethash workspace faltoo-bridge-websocket-enabled-cache
-                         faltoo-bridge--cache-miss)))
-    (if (not (eq cached faltoo-bridge--cache-miss))
-        cached
-      (let* ((payload (faltoo-bridge-call-json
-                       (list "websocket-enabled" "--workspace" workspace)
-                       nil workspace))
-             (enabled (eq (alist-get 'enabled payload) t)))
-        (puthash workspace enabled faltoo-bridge-websocket-enabled-cache)
-        enabled))))
+  (pcase (gethash workspace faltoo-bridge-websocket-enabled-cache 'unknown)
+    ('unknown
+     (puthash workspace
+              (eq (alist-get 'enabled (faltoo-bridge-call "websocket-enabled" workspace)) t)
+              faltoo-bridge-websocket-enabled-cache))
+    (enabled enabled)))
 
-(defun faltoo-bridge--daemon-command-p (args)
-  (member (car args) faltoo-bridge--daemon-commands))
+(defun faltoo-bridge--line-filter (on-line)
+  "Return a process filter calling ON-LINE with each complete, non-empty line."
+  (let ((pending ""))
+    (lambda (_process chunk)
+      (let ((lines (split-string (concat pending chunk) "\n")))
+        (setq pending (car (last lines)))
+        (dolist (line (butlast lines))
+          (unless (string-empty-p line)
+            (funcall on-line line)))))))
 
 (defun faltoo-bridge--cancel-daemon-idle-timer (workspace)
   (when-let ((timer (gethash workspace faltoo-bridge-daemon-idle-timers)))
@@ -242,15 +248,6 @@ The next prompt starts a fresh daemon."
                   (faltoo-bridge--schedule-daemon-idle-stop workspace process))
               (funcall on-event event)))))))))
 
-(defun faltoo-bridge--daemon-filter (workspace process chunk)
-  (process-put process 'faltoo-pending
-               (concat (or (process-get process 'faltoo-pending) "") chunk))
-  (let ((lines (split-string (process-get process 'faltoo-pending) "\n")))
-    (process-put process 'faltoo-pending (car (last lines)))
-    (dolist (line (butlast lines))
-      (unless (string-empty-p line)
-        (faltoo-bridge--daemon-handle-line workspace process line)))))
-
 (defun faltoo-bridge--daemon-sentinel (workspace buffer stderr-buffer process _event)
   (when (memq (process-status process) '(exit signal))
     (let ((requests (process-get process 'faltoo-requests))
@@ -288,18 +285,21 @@ The next prompt starts a fresh daemon."
                    workspace))
              (buffer (generate-new-buffer " *faltoo-bridge-daemon*"))
              (stderr-buffer (generate-new-buffer " *faltoo-bridge-daemon-stderr*"))
-             (process (make-process
+             process)
+        ;; Assigned after the binding so the filter can refer to its own process.
+        (setq process (make-process
                        :name "faltoo-bridge-daemon"
                        :buffer buffer
                        :command cmd
                        :connection-type 'pipe
                        :noquery t
                        :stderr stderr-buffer
-                       :filter (lambda (proc chunk)
-                                 (faltoo-bridge--daemon-filter workspace proc chunk))
+                       :filter (faltoo-bridge--line-filter
+                                (lambda (line)
+                                  (faltoo-bridge--daemon-handle-line workspace process line)))
                        :sentinel (lambda (proc event)
                                    (faltoo-bridge--daemon-sentinel
-                                    workspace buffer stderr-buffer proc event)))))
+                                    workspace buffer stderr-buffer proc event))))
         (process-put process 'faltoo-requests (make-hash-table :test #'equal))
         (process-put process 'faltoo-claude claude)
         (puthash workspace process faltoo-bridge-daemons)
@@ -359,7 +359,7 @@ Waits for Claude, which answers within a second even mid-turn."
   "Run bridge ARGS with PAYLOAD.
 Call ON-EVENT for each JSONL event and ON-DONE with t/nil at completion."
   (let ((workspace (alist-get 'workspace payload)))
-    (if (and (faltoo-bridge--daemon-command-p args)
+    (if (and (equal (car args) "append-message")
              (faltoo-bridge-websocket-enabled-p workspace))
         (faltoo-bridge--daemon-stream args payload on-event on-done)
       (faltoo-bridge--oneshot-stream args payload on-event on-done))))
@@ -368,44 +368,31 @@ Call ON-EVENT for each JSONL event and ON-DONE with t/nil at completion."
   "Run one-shot bridge ARGS with PAYLOAD.
 Call ON-EVENT for each JSONL event and ON-DONE with t/nil at exit."
   (let* ((workspace (alist-get 'workspace payload))
-         (cmd (faltoo-bridge--command args workspace))
          (buffer (generate-new-buffer " *faltoo-bridge*"))
          (stderr-buffer (generate-new-buffer " *faltoo-bridge-stderr*"))
-         (pending "")
-         (stderr "")
          (proc (make-process
                 :name "faltoo-bridge"
                 :buffer buffer
-                :command cmd
+                :command (faltoo-bridge--command args workspace)
                 :connection-type 'pipe
                 :noquery t
                 :stderr stderr-buffer
-                :filter (lambda (_proc chunk)
-                          (setq pending (concat pending chunk))
-                          (let ((lines (split-string pending "\n")))
-                            (setq pending (car (last lines)))
-                            (dolist (line (butlast lines))
-                              (unless (string-empty-p line)
-                                (funcall on-event
-                                         (json-parse-string line :object-type 'alist :array-type 'list))))))
+                :filter (faltoo-bridge--line-filter
+                         (lambda (line)
+                           (funcall on-event
+                                    (json-parse-string line :object-type 'alist :array-type 'list))))
                 :sentinel (lambda (proc _event)
                             (when (memq (process-status proc) '(exit signal))
-                              (when (not (string-empty-p pending))
-                                (funcall on-event
-                                         (json-parse-string pending :object-type 'alist :array-type 'list)))
                               (let ((ok (zerop (process-exit-status proc)))
-                                    (cancelled (process-get proc 'faltoo-cancelled)))
+                                    (stderr (string-trim (with-current-buffer stderr-buffer
+                                                           (buffer-string)))))
                                 (cond
-                                 (cancelled
+                                 ((process-get proc 'faltoo-cancelled)
                                   (funcall on-event '((classes . "status") (text . "Cancelled."))))
                                  ((not ok)
-                                  (setq stderr (string-trim
-                                                (with-current-buffer stderr-buffer
-                                                  (buffer-string))))
-                                  (when (string-empty-p stderr)
-                                    (setq stderr "Faltoo bridge failed"))
-                                  (funcall on-event `((classes . "error") (text . ,stderr)))
-                                  (message "%s" stderr)))
+                                  (let ((error (if (string-empty-p stderr) "Faltoo bridge failed" stderr)))
+                                    (funcall on-event `((classes . "error") (text . ,error)))
+                                    (message "%s" error))))
                                 (kill-buffer buffer)
                                 (kill-buffer stderr-buffer)
                                 (funcall on-done ok)))))))
@@ -416,37 +403,8 @@ Call ON-EVENT for each JSONL event and ON-DONE with t/nil at exit."
 
 (defun faltoo-bridge-tree-rows-stream (workspace on-event on-done)
   "Stream compact transcript tree rows for WORKSPACE as JSONL events."
-  (let* ((cmd (faltoo-bridge--command (list "tree-rows" "--workspace" workspace) workspace))
-         (buffer (generate-new-buffer " *faltoo-tree-rows*"))
-         (stderr-buffer (generate-new-buffer " *faltoo-tree-rows-stderr*"))
-         (pending ""))
-    (make-process
-     :name "faltoo-tree-rows"
-     :buffer buffer
-     :command cmd
-     :connection-type 'pipe
-     :noquery t
-     :stderr stderr-buffer
-     :filter (lambda (_proc chunk)
-               (setq pending (concat pending chunk))
-               (let ((lines (split-string pending "\n")))
-                 (setq pending (car (last lines)))
-                 (dolist (line (butlast lines))
-                   (unless (string-empty-p line)
-                     (funcall on-event
-                              (json-parse-string line :object-type 'alist :array-type 'list))))))
-     :sentinel (lambda (proc _event)
-                 (when (memq (process-status proc) '(exit signal))
-                   (when (not (string-empty-p pending))
-                     (funcall on-event
-                              (json-parse-string pending :object-type 'alist :array-type 'list)))
-                   (unless (zerop (process-exit-status proc))
-                     (let ((stderr (string-trim (with-current-buffer stderr-buffer (buffer-string)))))
-                       (funcall on-event `((type . "error") (preview . ,stderr)))
-                       (message "%s" stderr)))
-                   (kill-buffer buffer)
-                   (kill-buffer stderr-buffer)
-                   (funcall on-done (zerop (process-exit-status proc))))))))
+  (faltoo-bridge--oneshot-stream (list "tree-rows" "--workspace" workspace)
+                                 `((workspace . ,workspace)) on-event on-done))
 
 (defun faltoo-bridge-cancel-stream (process)
   "Cancel a running Faltoo bridge PROCESS."
@@ -463,17 +421,15 @@ Call ON-EVENT for each JSONL event and ON-DONE with t/nil at exit."
       (setq args (append args (list "--turns" (number-to-string turns)))))
     (alist-get 'messages (faltoo-bridge-call-json args nil workspace))))
 
-(defun faltoo-bridge-unstaged-files (&optional workspace)
-  (let* ((workspace (or workspace (faltoo-workspace)))
-         (payload (faltoo-bridge-call-json
-                   (list "unstaged-files" "--workspace" workspace)
-                   nil workspace)))
+(defun faltoo-bridge-unstaged-files (workspace)
+  (let ((payload (faltoo-bridge-call "unstaged-files" workspace)))
     (if (eq (alist-get 'ok payload) :false)
         (user-error "%s" (alist-get 'error payload))
       (alist-get 'files payload))))
 
-(defun faltoo-bridge-slash-commands (&optional workspace)
-  (let ((workspace (or workspace (faltoo-active-workspace))))
+(defun faltoo-bridge-slash-commands ()
+  ;; The workspace picks the core, whose saved prompts are listed.
+  (let ((workspace (faltoo-active-workspace)))
     (alist-get 'commands (faltoo-bridge-call-json (list "slash-commands") nil workspace))))
 
 (defun faltoo-bridge--switch-claude-session (workspace)
@@ -481,56 +437,39 @@ Call ON-EVENT for each JSONL event and ON-DONE with t/nil at exit."
   (when (faltoo-bridge-claude-p workspace)
     (faltoo-bridge-stop-daemon workspace)))
 
-(defun faltoo-bridge-reset-session (&optional workspace)
-  "Start a fresh Faltoo session for WORKSPACE and return session info."
-  (let ((workspace (or workspace (faltoo-workspace))))
-    (faltoo-bridge--switch-claude-session workspace)
-    (faltoo-bridge-call-json (list "reset-session" "--workspace" workspace) nil workspace)))
+(defun faltoo-bridge-reset-session (workspace)
+  "Start a fresh session for WORKSPACE and return session info."
+  (faltoo-bridge--switch-claude-session workspace)
+  (faltoo-bridge-call "reset-session" workspace))
 
-(defun faltoo-bridge-name-session (name &optional workspace)
-  "Rename current Faltoo session to NAME and return session info."
-  (let ((workspace (or workspace (faltoo-workspace))))
-    (faltoo-bridge-call-json
-     (list "name-session" "--workspace" workspace)
-     (json-serialize (list (cons 'name name)))
-     workspace)))
+(defun faltoo-bridge-name-session (name workspace)
+  "Rename WORKSPACE's current session to NAME and return session info."
+  (faltoo-bridge-call "name-session" workspace `((name . ,name))))
 
-(defun faltoo-bridge-list-sessions (&optional workspace)
-  "Return sessions for WORKSPACE's Faltoo chat key."
-  (let ((workspace (or workspace (faltoo-workspace))))
-    (alist-get 'sessions
-               (faltoo-bridge-call-json
-                (list "list-sessions" "--workspace" workspace) nil workspace))))
+(defun faltoo-bridge-list-sessions (workspace)
+  "Return WORKSPACE's sessions."
+  (alist-get 'sessions (faltoo-bridge-call "list-sessions" workspace)))
 
-(defun faltoo-bridge-resume-session (session-id &optional workspace)
+(defun faltoo-bridge-resume-session (session-id workspace)
   "Resume SESSION-ID for WORKSPACE and return session info."
-  (let ((workspace (or workspace (faltoo-workspace))))
-    (faltoo-bridge--switch-claude-session workspace)
-    (faltoo-bridge-call-json
-     (list "resume-session" "--workspace" workspace)
-     (json-serialize (list (cons 'session_id session-id)))
-     workspace)))
+  (faltoo-bridge--switch-claude-session workspace)
+  (faltoo-bridge-call "resume-session" workspace `((session_id . ,session-id))))
 
-(defun faltoo-bridge-status (&optional workspace)
+(defun faltoo-bridge-status (workspace)
   "Return Faltoo status for WORKSPACE."
-  (let ((workspace (or workspace (faltoo-workspace))))
-    (faltoo-bridge-call-json (list "status" "--workspace" workspace) nil workspace)))
+  (faltoo-bridge-call "status" workspace))
 
 (defun faltoo-bridge-subagents (workspace)
   "Return the sub-agents of WORKSPACE's current Claude session, newest first."
-  (alist-get 'agents (faltoo-bridge-call-json (list "subagents" "--workspace" workspace)
-                                              nil workspace)))
+  (alist-get 'agents (faltoo-bridge-call "subagents" workspace)))
 
 (defun faltoo-bridge-subagent-messages (agent-id workspace)
   "Return Claude sub-agent AGENT-ID's history messages in WORKSPACE."
-  (alist-get 'messages (faltoo-bridge-call-json (list "subagent-messages" "--workspace" workspace)
-                                                (json-serialize `((agent_id . ,agent-id)))
-                                                workspace)))
+  (alist-get 'messages (faltoo-bridge-call "subagent-messages" workspace `((agent_id . ,agent-id)))))
 
-(defun faltoo-bridge-messages-path (&optional workspace)
-  (let ((workspace (or workspace (faltoo-workspace))))
-    (string-trim
-     (faltoo-bridge-call-raw (list "messages-path" "--workspace" workspace) nil workspace))))
+(defun faltoo-bridge-messages-path (workspace)
+  (string-trim
+   (faltoo-bridge-call-raw (list "messages-path" "--workspace" workspace) nil workspace)))
 
 (provide 'faltoo-bridge)
 ;;; faltoo-bridge.el ends here
