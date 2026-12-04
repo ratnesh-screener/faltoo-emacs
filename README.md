@@ -61,7 +61,7 @@ Single keys in review:
 | `N` / `P` | Next/previous comment |
 | `s` / `u` | Stage/unstage current change or selected lines |
 | `S` / `U` | Stage/unstage whole file |
-| `r` / `R` | Refresh current/all loaded review files |
+| `r` / `R` | Refresh current file / re-read unstaged files and refresh all, staying on this file |
 | `o` | Cycle full → removed → added → full; keep unchanged context |
 | `D` / `h` / `x` | Magit file diff / transcript / stop review |
 

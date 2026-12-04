@@ -79,7 +79,7 @@ Review opens unstaged files one at a time in cached, generated read-only buffers
 - The `file` command classifies content before visiting sources. Non-text files show their path; supported images also display inline. Cache type for the buffer's lifetime.
 - Disable undo only in generated reviews. Navigation reuses buffers without rerendering.
 - View cycling hides added or removed diff rows while keeping unchanged context. Preserve the view across refresh.
-- Current/all-file refresh preserves numeric point/window offsets as a best effort. Restarting review reconciles the file set and closes stale buffers using the old workspace's ownership.
+- Current/all-file refresh preserves numeric point/window offsets as a best effort. Restarting review, or `R`, reconciles the file set and closes stale buffers using the old workspace's ownership; from a review buffer it stays on that file while it is still unstaged. The header is evaluated on display, so its `[N/M]` follows the file set.
 - Closing review returns comments to source buffers and releases generated buffers. Starting from a transcript uses another window.
 
 Magit owns index changes. Hunk operations use its real diff sections with three context lines. Navigation and `s`/`u` work on each contiguous change block, even when Git groups nearby edits into one hunk; a region applies exactly the selected rows. Both go through Magit's region patch, which keeps the full hunk context and turns unselected rows into context, the same as selecting lines in `magit-status`. Whole-file operations remain separate. After Git actions, rebuild the current review from index/worktree state rather than toggling flags. Never auto-stage assistant edits.

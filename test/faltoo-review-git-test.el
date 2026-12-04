@@ -348,6 +348,30 @@
                   elapsed (- (float-time) start elapsed)))))))
 
 
+(ert-deftest faltoo-git-review-R-rereads-the-unstaged-files-and-stays-put ()
+  "Scenario: R picks up files changed since review began, on the same file."
+  (faltoo-git-test--with-review
+   "one\n" "one changed\n"
+   (lambda (file)
+     ;; The helper's temp paths are not canonical; review's own are.
+     (setq faltoo-review-files (list (file-truename file))
+           faltoo-review-workspace (file-truename faltoo-review-workspace))
+     (cl-letf (((symbol-function 'faltoo-bridge-unstaged-files)
+                (lambda (workspace)
+                  (let ((default-directory workspace))
+                    (mapcar #'expand-file-name
+                            (magit-git-items "ls-files" "-z" "--modified" "--others"
+                                             "--exclude-standard"))))))
+       ;; Given a review of one file, and a new file written since.
+       (should (string-match-p "Faltoo\\[1/1\\]" (eval (cadr header-line-format))))
+       (write-region "new\n" nil (expand-file-name "new.txt") nil 'silent)
+       ;; When pressing R.
+       (execute-kbd-macro (kbd "R"))
+       ;; Then the header counts both files, and review stays on this one.
+       (should (string-match-p "Faltoo\\[[12]/2\\]" (eval (cadr header-line-format))))
+       (when-let* ((buffer (get-buffer (faltoo-review-buffer-name (expand-file-name "new.txt")))))
+         (kill-buffer buffer))))))
+
 (ert-deftest faltoo-chat-aligns-markdown-tables-in-finished-answers ()
   "Scenario: Tables Claude writes unpadded line up once an answer is shown in full."
   (let ((table "| Field | Values |\n|---|---:|\n| Equity capital | 133 |\n| Tax | 7 |\n")

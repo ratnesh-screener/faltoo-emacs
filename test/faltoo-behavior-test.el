@@ -3793,7 +3793,7 @@ removed")
           (define-key faltoo-review-mode-map (kbd "z") #'ignore)
           (load-file (expand-file-name "faltoo-review.el" faltoo-root))
           (should (eq (lookup-key faltoo-review-mode-map (kbd "R"))
-                      #'faltoo-review-refresh-all))
+                      #'faltoo-review-unstaged))
           (should-not (lookup-key faltoo-review-mode-map (kbd "z"))))
       (define-key faltoo-review-mode-map (kbd "R") refresh-binding)
       (define-key faltoo-review-mode-map (kbd "z") nil))))
@@ -5004,7 +5004,7 @@ old three
 (ert-deftest faltoo-review-refresh-bindings-separate-current-and-all-buffers ()
   "Scenario: Review mode exposes separate current-file and all-buffer refresh commands."
   (should (eq (lookup-key faltoo-review-mode-map (kbd "r")) #'faltoo-vc-refresh))
-  (should (eq (lookup-key faltoo-review-mode-map (kbd "R")) #'faltoo-review-refresh-all)))
+  (should (eq (lookup-key faltoo-review-mode-map (kbd "R")) #'faltoo-review-unstaged)))
 
 (ert-deftest faltoo-review-refresh-command-rebuilds-the-intended-review-buffers ()
   "Scenario: Lowercase refresh rebuilds one buffer and uppercase refresh rebuilds all."
@@ -5165,7 +5165,7 @@ old three
        (with-current-buffer (faltoo-review-buffer file)
          (should faltoo-review-mode)
          (should buffer-read-only)
-         (should (string-match-p "Faltoo.*1/1" header-line-format)))))))
+         (should (string-match-p "Faltoo.*1/1" (eval (cadr header-line-format)))))))))
 
 (ert-deftest faltoo-review-stop-closes-generated-buffer-and-restores-source ()
   "Scenario: Stopping review closes generated UI without changing the source buffer."

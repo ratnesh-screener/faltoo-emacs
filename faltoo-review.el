@@ -65,7 +65,7 @@
                    ("h" . faltoo-chat)
                    ("o" . faltoo-review-cycle-view)
                    ("r" . faltoo-vc-refresh)
-                   ("R" . faltoo-review-refresh-all)
+                   ("R" . faltoo-review-unstaged)
                    ("u" . faltoo-unstage-current-hunk)
                    ("x" . faltoo-review-stop)
                    ("g" . beginning-of-buffer)
@@ -122,7 +122,7 @@
   :lighter (:eval (faltoo-review-lighter))
   :keymap faltoo-review-mode-map
   (setq buffer-read-only faltoo-review-mode
-        header-line-format (and faltoo-review-mode (faltoo-review-header-line)))
+        header-line-format (and faltoo-review-mode '(:eval (faltoo-review-header-line))))
   (if faltoo-review-mode
       (add-hook 'xref-backend-functions #'faltoo-review--xref-backend nil t)
     (remove-hook 'xref-backend-functions #'faltoo-review--xref-backend t)))
@@ -369,6 +369,8 @@ The unstaged pass maps worktree to index; the staged pass uses that same map."
   (interactive)
   (let* ((old-files faltoo-review-files)
          (old-workspace faltoo-review-workspace)
+         ;; From a review buffer (e.g. R), stay on its file while it is unstaged.
+         (current faltoo-review-source-file)
          (workspace (faltoo-reset-workspace))
          (new-files (mapcar #'file-truename
                             (faltoo-bridge-unstaged-files workspace)))
@@ -387,7 +389,8 @@ The unstaged pass maps worktree to index; the staged pass uses that same map."
     (when (and removed-files (not (equal old-workspace workspace)))
       (faltoo-comments-refresh old-workspace))
     (faltoo-review-refresh-all)
-    (let ((buffer (faltoo-review-buffer (car faltoo-review-files))))
+    (let ((buffer (faltoo-review-buffer (or (car (member current faltoo-review-files))
+                                            (car faltoo-review-files)))))
       (if (derived-mode-p 'faltoo-chat-mode)
           (pop-to-buffer buffer #'display-buffer-pop-up-window)
         (switch-to-buffer buffer)))
@@ -439,7 +442,6 @@ The unstaged pass maps worktree to index; the staged pass uses that same map."
 
 (defun faltoo-review-refresh-all ()
   "Regenerate every loaded buffer in the current review set."
-  (interactive)
   (dolist (file faltoo-review-files)
     (when-let ((buf (get-buffer (faltoo-review-buffer-name file))))
       (with-current-buffer buf
