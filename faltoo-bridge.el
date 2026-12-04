@@ -176,6 +176,13 @@ EVENT confirms a sent prompt, echoes it, notifies, or starts a turn.")
               faltoo-bridge-websocket-enabled-cache))
     (enabled enabled)))
 
+(defun faltoo-bridge--stderr-pipe (name)
+  "Return a pipe collecting a process's stderr in its own buffer.
+Its sentinel stays silent; the default one appends \"Process ... finished\"
+to that buffer, which then leaked into error messages."
+  (make-pipe-process :name name :buffer (generate-new-buffer (format " *%s*" name))
+                     :noquery t :sentinel #'ignore))
+
 (defun faltoo-bridge--line-filter (on-line)
   "Return a process filter calling ON-LINE with each complete, non-empty line."
   (let ((pending ""))
@@ -284,7 +291,8 @@ The next prompt starts a fresh daemon."
                                    (mapconcat #'number-to-string faltoo-claude-context-warnings ","))))
                    workspace))
              (buffer (generate-new-buffer " *faltoo-bridge-daemon*"))
-             (stderr-buffer (generate-new-buffer " *faltoo-bridge-daemon-stderr*"))
+             (stderr (faltoo-bridge--stderr-pipe "faltoo-bridge-daemon-stderr"))
+             (stderr-buffer (process-buffer stderr))
              process)
         ;; Assigned after the binding so the filter can refer to its own process.
         (setq process (make-process
@@ -293,7 +301,7 @@ The next prompt starts a fresh daemon."
                        :command cmd
                        :connection-type 'pipe
                        :noquery t
-                       :stderr stderr-buffer
+                       :stderr stderr
                        :filter (faltoo-bridge--line-filter
                                 (lambda (line)
                                   (faltoo-bridge--daemon-handle-line workspace process line)))
@@ -369,14 +377,15 @@ Call ON-EVENT for each JSONL event and ON-DONE with t/nil at completion."
 Call ON-EVENT for each JSONL event and ON-DONE with t/nil at exit."
   (let* ((workspace (alist-get 'workspace payload))
          (buffer (generate-new-buffer " *faltoo-bridge*"))
-         (stderr-buffer (generate-new-buffer " *faltoo-bridge-stderr*"))
+         (stderr-pipe (faltoo-bridge--stderr-pipe "faltoo-bridge-stderr"))
+         (stderr-buffer (process-buffer stderr-pipe))
          (proc (make-process
                 :name "faltoo-bridge"
                 :buffer buffer
                 :command (faltoo-bridge--command args workspace)
                 :connection-type 'pipe
                 :noquery t
-                :stderr stderr-buffer
+                :stderr stderr-pipe
                 :filter (faltoo-bridge--line-filter
                          (lambda (line)
                            (funcall on-event
