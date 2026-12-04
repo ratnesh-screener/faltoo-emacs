@@ -162,8 +162,36 @@
         (let ((backend (xref-find-backend)))
           (funcall method backend (xref-backend-identifier-at-point backend)))))))
 
+(defun faltoo-review--review-xref (xref)
+  "Point XREF at its row in a review buffer when its file is in the repository.
+Unchanged files open as review buffers too and join the review set."
+  (let* ((marker (xref-location-marker (xref-item-location xref)))
+         (file (buffer-file-name (marker-buffer marker))))
+    ;; Library code outside the repository keeps its normal location.
+    (if (not (and file (let ((default-directory faltoo-review-workspace))
+                         (or (member (file-truename file) faltoo-review-files)
+                             (magit-file-tracked-p file)))))
+        xref
+      (let ((line (with-current-buffer (marker-buffer marker) (line-number-at-pos marker)))
+            (column (with-current-buffer (marker-buffer marker)
+                      (save-excursion (goto-char marker) (current-column))))
+            (buffer (faltoo-review-buffer file)))
+        (add-to-list 'faltoo-review-files (file-truename file) t)
+        (with-current-buffer buffer
+          (save-excursion
+            (goto-char (point-min))
+            ;; Deleted rows carry the line number of the worktree row below them.
+            (while (not (or (eobp)
+                            (and (eql (get-text-property (point) 'faltoo-review-file-line) line)
+                                 (not (eq (get-text-property (point) 'faltoo-review-line-type)
+                                          'delete)))))
+              (forward-line 1))
+            (move-to-column column)
+            (xref-make (xref-item-summary xref) (xref-make-buffer-location buffer (point)))))))))
+
 (cl-defmethod xref-backend-definitions ((_backend (eql faltoo-review)) identifier)
-  (faltoo-review--source-xref identifier #'xref-backend-definitions))
+  (mapcar #'faltoo-review--review-xref
+          (faltoo-review--source-xref identifier #'xref-backend-definitions)))
 
 (cl-defmethod xref-backend-references ((_backend (eql faltoo-review)) identifier)
   (faltoo-review--source-xref identifier #'xref-backend-references))

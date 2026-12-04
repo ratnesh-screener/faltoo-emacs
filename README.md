@@ -43,7 +43,7 @@ Ask/comments also work on transcript selections. Snippets contain full lines; re
 
 ## Review
 
-`C-c f u` opens cached, read-only full-file buffers with inline deletions and staged hunks. Syntax colors remain intact; backgrounds show green/red changes and muted blue staging. Source buffers stay editable. Comments share source-file identity and survive stopping review. `M-.`, `M-?`, and `M-,` work through the source buffer's xref backend (starting a deferred `lsp-mode` there); other LSP features stay in source buffers.
+`C-c f u` opens cached, read-only full-file buffers with inline deletions and staged hunks. Syntax colors remain intact; backgrounds show green/red changes and muted blue staging. Source buffers stay editable. Comments share source-file identity and survive stopping review. `M-.`, `M-?`, and `M-,` work through the source buffer's xref backend (starting a deferred `lsp-mode` there); other LSP features stay in source buffers. `M-.` stays in review: a definition in a tracked file opens that file's review buffer, joining the review set if unchanged; library code opens normally.
 
 Non-text files show their path; supported images display inline. Undo is disabled only in generated reviews. Assistant completion does not refresh these buffers.
 

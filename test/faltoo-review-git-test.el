@@ -159,6 +159,9 @@
 (defvar faltoo-git-test--asked nil
   "Source position and identifier the fake source xref backend was asked about.")
 
+(defvar faltoo-git-test--definition nil
+  "File and line the fake source xref backend answers with; nil means line 1 here.")
+
 (defun faltoo-git-test--source-backend () 'faltoo-git-test)
 
 (cl-defmethod xref-backend-identifier-at-point ((_backend (eql faltoo-git-test)))
@@ -166,29 +169,67 @@
 
 (cl-defmethod xref-backend-definitions ((_backend (eql faltoo-git-test)) identifier)
   (setq faltoo-git-test--asked (list (line-number-at-pos) (current-column) identifier))
-  (list (xref-make "definition" (xref-make-buffer-location (current-buffer) (point-min)))))
+  (list (xref-make "definition" (if faltoo-git-test--definition
+                                    (xref-make-file-location (car faltoo-git-test--definition)
+                                                             (cdr faltoo-git-test--definition) 4)
+                                  (xref-make-buffer-location (current-buffer) (point-min))))))
 
 (ert-deftest faltoo-git-review-finds-definitions-through-the-source-buffer ()
-  "Scenario: M-. asks the source buffer's backend at the same worktree spot; M-, comes back."
+  "Scenario: M-. asks the source buffer's backend and lands in review; M-, comes back."
   (faltoo-git-test--with-review
    "def helper():\n    pass\n" "def helper():\n    pass\n\nvalue = helper()\n"
    (lambda (file)
-     (with-current-buffer (find-file-noselect file)
-       (add-hook 'xref-backend-functions #'faltoo-git-test--source-backend nil t))
-     (setq faltoo-git-test--asked nil)
-     ;; Given point on a symbol in an added row, below an inserted blank row.
-     (faltoo-git-test--select "value = helper()" nil)
-     (search-forward "help")
-     (let ((review (current-buffer)))
-       ;; When finding its definition.
-       (xref-find-definitions (xref-backend-identifier-at-point (xref-find-backend)))
+     (let* ((other (expand-file-name "other.py"))
+            (outside (make-temp-file "faltoo-outside" nil ".py" "x\n"))
+            (faltoo-git-test--definition nil)
+            (faltoo-review-files (list (file-truename file)))
+            (faltoo-review-workspace (file-truename default-directory))
+            (review (current-buffer)))
+       (write-region "one\n\ndef other():\n    pass\n" nil other nil 'silent)
+       (magit-call-git "add" "other.py")
+       (with-current-buffer (find-file-noselect file)
+         (add-hook 'xref-backend-functions #'faltoo-git-test--source-backend nil t))
+       (setq faltoo-git-test--asked nil)
+       (unwind-protect
+           (progn
+             ;; Given point on a symbol in an added row, below an inserted blank row.
+             (faltoo-git-test--select "value = helper()" nil)
+             (search-forward "help")
 
-       ;; Then the source backend answered at the same line and column, and xref jumped.
-       (should (equal faltoo-git-test--asked '(4 12 "helper")))
-       (should (eq (current-buffer) (find-buffer-visiting file)))
-       (xref-go-back)
-       (should (eq (current-buffer) review))
-       (should (looking-at "er()")))
+             ;; When the definition is in this reviewed file.
+             (xref-find-definitions (xref-backend-identifier-at-point (xref-find-backend)))
+             ;; Then the source backend answered at the same spot, and review jumped
+             ;; within itself; M-, comes back.
+             (should (equal faltoo-git-test--asked '(4 12 "helper")))
+             (should (eq (current-buffer) review))
+             (should (= (point) (point-min)))
+             (xref-go-back)
+             (should (looking-at "er()"))
+
+             ;; When it is in an unchanged tracked file.
+             (setq faltoo-git-test--definition (cons other 3))
+             (xref-find-definitions (xref-backend-identifier-at-point (xref-find-backend)))
+             ;; Then that file opens as a read-only review, at the same line and column,
+             ;; and joins the review set.
+             (should faltoo-review-mode)
+             (should buffer-read-only)
+             (should (equal faltoo-review-source-file (file-truename other)))
+             (should (looking-at "other()"))
+             (should (member (file-truename other) faltoo-review-files))
+             (xref-go-back)
+             (should (eq (current-buffer) review))
+
+             ;; When it is outside the repository, the file opens as usual.
+             (setq faltoo-git-test--definition (cons outside 1))
+             (xref-find-definitions (xref-backend-identifier-at-point (xref-find-backend)))
+             (should (equal buffer-file-name outside))
+             (xref-go-back))
+         (when-let* ((buffer (get-buffer (faltoo-review-buffer-name other))))
+           (kill-buffer buffer))
+         (dolist (path (list other outside))
+           (when-let* ((buffer (find-buffer-visiting path)))
+             (kill-buffer buffer)))
+         (delete-file outside)))
 
      ;; Deleted rows are not in the worktree, so they have nothing to ask about.
      (write-region "def helper():\n" nil file nil 'silent)
