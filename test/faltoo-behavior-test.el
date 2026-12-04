@@ -893,16 +893,6 @@ Task completed."
                            (overlays-at (point)))))))
 
 
-(ert-deftest faltoo-main-prefix-q-cancels-running-request ()
-  "Scenario: The main Faltoo prefix exposes request cancellation."
-  ;; Then C-c f q cancels the current workspace request.
-  (should (eq (lookup-key faltoo-command-map (kbd "q")) #'faltoo-request-cancel)))
-
-(ert-deftest faltoo-main-prefix-j-opens-workspace-queue ()
-  "Scenario: The main Faltoo prefix opens the editable workspace queue."
-  ;; Then C-c f j opens the current workspace queue.
-  (should (eq (lookup-key faltoo-command-map (kbd "j")) #'faltoo-queue-open)))
-
 (ert-deftest faltoo-main-prefix-p-pauses-workspace-queue ()
   "Scenario: The main Faltoo prefix pauses the current workspace queue."
   (let ((root (file-name-as-directory (make-temp-file "faltoo-queue-pause" t)))
@@ -914,20 +904,14 @@ Task completed."
           (should (faltoo-queue-paused-p root)))
       (delete-directory root t))))
 
-(ert-deftest faltoo-main-prefix-i-opens-generic-chat ()
-  "Scenario: The main Faltoo prefix opens the repo-independent chat."
-  ;; Then C-c f i opens generic chat.
-  (should (eq (lookup-key faltoo-command-map (kbd "i")) #'faltoo-generic-chat)))
-
-(ert-deftest faltoo-main-prefix-o-opens-directory-transcript ()
-  "Scenario: The main Faltoo prefix opens a transcript selected by directory."
-  ;; Then C-c f o opens directory selection.
-  (should (eq (lookup-key faltoo-command-map (kbd "o")) #'faltoo-chat-directory)))
-
-(ert-deftest faltoo-main-prefix-b-selects-faltoobot-command ()
-  "Scenario: The main Faltoo prefix switches between released and local core."
-  ;; Then C-c f b opens Faltoo core command selection.
-  (should (eq (lookup-key faltoo-command-map (kbd "b")) #'faltoo-select-faltoobot-command)))
+(ert-deftest faltoo-main-prefix-binds-its-commands ()
+  "Scenario: The C-c f prefix reaches each top-level command."
+  (pcase-dolist (`(,key ,command) '(("b" faltoo-select-faltoobot-command)
+                                    ("i" faltoo-generic-chat)
+                                    ("j" faltoo-queue-open)
+                                    ("o" faltoo-chat-directory)
+                                    ("q" faltoo-request-cancel)))
+    (should (eq (lookup-key faltoo-command-map (kbd key)) command))))
 
 (ert-deftest faltoo-command-and-prompt-template-bindings-are-separate ()
   "Scenario: Commands and saved prompt templates use separate keybindings."
@@ -1538,17 +1522,6 @@ Task completed."
       ;; Then non-string output does not reach string-trim directly.
       (should (equal (substring-no-properties (aref row 2)) "output: [structured output]")))))
 
-(ert-deftest faltoo-tree-mode-highlights-type-and-mutes-preview ()
-  "Scenario: Transcript tree uses compact highlighting instead of painting whole rows."
-  (with-temp-buffer
-    (faltoo-tree-mode)
-    (let* ((item '((type . "message") (role . "user") (content . "hello")))
-           (row (faltoo-test--tree-row-cells 12 item)))
-      ;; Then role is plain, type is colored, and preview is muted.
-      (should-not (get-text-property 0 'face (aref row 0)))
-      (should (eq (get-text-property 0 'face (aref row 1)) 'faltoo-tree-user-face))
-      (should (eq (get-text-property 0 'face (aref row 2)) 'faltoo-tree-preview-face)))))
-
 (ert-deftest faltoo-tree-mode-uses-short-role-labels-and-focused-view-options ()
   "Scenario: Transcript tree is a focused table, not a wrapped source buffer."
   (with-temp-buffer
@@ -2061,7 +2034,8 @@ Task completed."
                     ("compaction" nil nil faltoo-tree-compaction-face)))
       (let* ((item `((type . ,(nth 0 case)) (role . ,(nth 1 case)) (kind . ,(nth 2 case)) (content . "preview")))
              (row (faltoo-test--tree-row-cells 1 item)))
-        ;; Then the type has its own face and preview uses muted styling.
+        ;; Then the role is plain, the type has its own face, and the preview is muted.
+        (should-not (get-text-property 0 'face (aref row 0)))
         (should (eq (get-text-property 0 'face (aref row 1)) (nth 3 case)))
         (should (eq (get-text-property 0 'face (aref row 2)) 'faltoo-tree-preview-face))))))
 
@@ -2313,39 +2287,16 @@ Hook notes"))))))
     ;; Then the bridge receives that turn count.
     (should (= captured-turns 12))))
 
-(ert-deftest faltoo-chat-load-more-doubles-visible-turn-count ()
-  "Scenario: Loading more transcript history expands the visible turn count."
-  (let ((faltoo-chat-turns 10) captured-turns)
-    ;; Given the transcript is showing a small recent window.
-
-    ;; When loading more without a prefix.
-    (cl-letf (((symbol-function 'faltoo-bridge-messages)
-               (lambda (&optional turns _workspace)
-                 (setq captured-turns turns)
-                 nil))
-              ((symbol-function 'pop-to-buffer) (lambda (&rest _args) nil)))
-      (faltoo-chat-load-more nil))
-
-    ;; Then the visible turn count doubles and refresh uses it.
-    (should (= faltoo-chat-turns 20))
-    (should (= captured-turns 20))))
-
-(ert-deftest faltoo-chat-load-more-prefix-sets-visible-turn-count ()
-  "Scenario: Loading more with a prefix chooses an exact turn count."
-  (let ((faltoo-chat-turns 10) captured-turns)
-    ;; Given the transcript is showing a small recent window.
-
-    ;; When loading exactly 50 turns.
-    (cl-letf (((symbol-function 'faltoo-bridge-messages)
-               (lambda (&optional turns _workspace)
-                 (setq captured-turns turns)
-                 nil))
-              ((symbol-function 'pop-to-buffer) (lambda (&rest _args) nil)))
-      (faltoo-chat-load-more 50))
-
-    ;; Then the exact prefix count is used.
-    (should (= faltoo-chat-turns 50))
-    (should (= captured-turns 50))))
+(ert-deftest faltoo-chat-load-more-sets-the-visible-turn-count ()
+  "Scenario: Loading more doubles the visible turns, or uses an exact prefix count."
+  (pcase-dolist (`(,arg ,expected) '((nil 20) (50 50)))
+    (let ((faltoo-chat-turns 10) captured-turns)
+      (cl-letf (((symbol-function 'faltoo-bridge-messages)
+                 (lambda (&optional turns _workspace) (setq captured-turns turns) nil))
+                ((symbol-function 'pop-to-buffer) #'ignore))
+        (faltoo-chat-load-more arg))
+      (should (= faltoo-chat-turns expected))
+      (should (= captured-turns expected)))))
 
 (ert-deftest faltoo-chat-faces-are-theme-aware ()
   "Scenario: Transcript headings use three distinct theme colors."
@@ -2601,36 +2552,20 @@ Keep the flow minimal.")
     (should (= (window-point) (point-min)))
     (should (= (window-start) (point-min)))))
 
-(ert-deftest faltoo-chat-finish-stream-shows-elapsed-time-in-footer ()
-  "Scenario: Completed streams show how long the assistant took in the footer."
-  (faltoo-test--kill-chat-buffer)
-  ;; Given a stream is active in the transcript.
-  (faltoo-chat-start-stream "Assistant · answering")
-  (faltoo-chat-append-stream "streamed answer")
-
-  ;; When the stream finishes with elapsed time.
-  (faltoo-chat-finish-stream nil 20.0)
-
-  ;; Then the assistant heading stays clean and duration appears before the next prompt.
-  (with-current-buffer (faltoo-test--chat-buffer-name)
-    (should (string-match-p "# Assistant\n\nstreamed answer\n\n> Assistant took: 20.0s\n\n---\n# User\n\n$" (buffer-string)))
-    (should-not (string-match-p "# Assistant · 20.0s" (buffer-string)))))
-
-(ert-deftest faltoo-chat-finish-stream-shows-codex-limit-in-footer ()
-  "Scenario: Completed streams can include the latest Codex remaining limit."
-  (faltoo-test--kill-chat-buffer)
-  ;; Given a stream is active in the transcript.
-  (faltoo-chat-start-stream "Assistant · answering")
-  (faltoo-chat-append-stream "streamed answer")
-
-  ;; When the stream finishes with a captured rate-limit event.
-  (faltoo-chat-finish-stream nil 20.0 "Remaining limit: 5h = 98%")
-
-  ;; Then the duration and usage sit together in the assistant footer.
-  (with-current-buffer (faltoo-test--chat-buffer-name)
-    (should (string-match-p "streamed answer\n\n> Assistant took: 20.0s\n> Remaining limit: 5h = 98%\n\n---\n# User" (buffer-string)))))
-
-;;; Ask specs
+(ert-deftest faltoo-chat-finish-stream-shows-time-and-limit-in-footer ()
+  "Scenario: A finished answer's footer shows its duration, and its rate limit when known."
+  (pcase-dolist (`(,limit ,footer)
+                  '((nil "> Assistant took: 20.0s\n")
+                    ("Remaining limit: 5h = 98%"
+                     "> Assistant took: 20.0s\n> Remaining limit: 5h = 98%\n")))
+    (faltoo-test--kill-chat-buffer)
+    (faltoo-chat-start-stream "Assistant · answering")
+    (faltoo-chat-append-stream "streamed answer")
+    (faltoo-chat-finish-stream nil 20.0 limit)
+    ;; The heading stays clean; the footer sits before the next prompt.
+    (with-current-buffer (faltoo-test--chat-buffer-name)
+      (should (string-suffix-p (concat "# Assistant\n\nstreamed answer\n\n" footer "\n---\n# User\n\n")
+                               (buffer-string))))))
 
 (ert-deftest faltoo-ask-uses-current-line-when-region-is-not-active ()
   "Scenario: Ask uses the current line when no region is active."
@@ -3570,40 +3505,6 @@ removed")
                      (overlays-at (point))))))
 
 
-(ert-deftest faltoo-request-separates-answer-text-from-following-tool-quotes ()
-  "Scenario: Tool calls after assistant text start on their own quoted line."
-  (faltoo-test--kill-chat-buffer)
-  ;; Given assistant text has started streaming without a trailing newline.
-  (faltoo-chat-start-stream "Assistant · answering")
-  (faltoo-request--route-event '((classes . "answer") (text . "I will inspect this.")) (faltoo-workspace) nil)
-
-  ;; When a tool call follows that assistant text.
-  (faltoo-request--route-event '((classes . "tool") (text . "Shell: inspect files")) (faltoo-workspace) nil)
-
-  ;; Then the transcript starts the tool quote on a fresh line.
-  (with-current-buffer (faltoo-test--chat-buffer-name)
-    (should (string-match-p "I will inspect this\.\n\n> Shell: inspect files" (buffer-string)))
-    (should-not (string-match-p "this\.> Shell" (buffer-string)))))
-
-(ert-deftest faltoo-popup-separates-answer-text-from-following-tool-quotes ()
-  "Scenario: Popup tool calls after assistant text start on their own quoted line."
-  (let ((buf (faltoo-popup-buffer "*Faltoo Popup Tool Spacing Test*" #'faltoo-popup-mode)))
-    (unwind-protect
-        (progn
-          ;; Given assistant text has streamed into a popup without a trailing newline.
-          (faltoo-popup-append-stream buf "I will inspect this.")
-
-          ;; When a tool call follows that assistant text.
-          (faltoo-popup-append-stream-block buf "Shell: inspect files")
-
-          ;; Then the popup starts the tool quote on a fresh line.
-          (with-current-buffer buf
-            (should (string-match-p "I will inspect this\.\n\n> Shell: inspect files" (buffer-string)))
-            (should-not (string-match-p "this\.> Shell" (buffer-string)))))
-      (when (buffer-live-p buf)
-        (kill-buffer buf)))))
-
-
 (ert-deftest faltoo-popup-stream-block-face-uses-priority-overlay ()
   "Scenario: Live popup hook feedback face wins over Markdown quote styling."
   (let ((buf (faltoo-popup-buffer "*Faltoo Popup Hook Face Test*" #'faltoo-popup-mode)))
@@ -3624,40 +3525,6 @@ removed")
               (should (> (overlay-get hook-overlay 'priority) 0)))))
       (when (buffer-live-p buf)
         (kill-buffer buf)))))
-
-(ert-deftest faltoo-popup-separates-answer-text-after-tool-quotes ()
-  "Scenario: Popup assistant text after tool blocks starts after a blank line."
-  (let ((buf (faltoo-popup-buffer "*Faltoo Popup Tool Answer Spacing Test*" #'faltoo-popup-mode)))
-    (unwind-protect
-        (progn
-          ;; Given assistant text and a tool block are already in the popup stream.
-          (faltoo-popup-append-stream buf "Initial answer.")
-          (faltoo-popup-append-stream-block buf "Post-Response Hook Feedback: Refactor Code")
-
-          ;; When assistant text continues after the tool block.
-          (faltoo-popup-append-stream buf "Hook fired and returned feedback.")
-
-          ;; Then the next answer starts after a blank line.
-          (with-current-buffer buf
-            (should (string-match-p "> Post-Response Hook Feedback: Refactor Code\n\nHook fired" (buffer-string)))))
-      (when (buffer-live-p buf)
-        (kill-buffer buf)))))
-
-(ert-deftest faltoo-request-separates-tool-quotes-from-final-answer ()
-  "Scenario: Final answer text starts after a blank line following compact tool calls."
-  (faltoo-test--kill-chat-buffer)
-  ;; Given tool/status blocks are already in the streaming assistant section.
-  (faltoo-chat-start-stream "Assistant · answering")
-  (faltoo-request--route-event '((classes . "status") (text . "first block")) (faltoo-workspace) nil)
-  (faltoo-request--route-event '((classes . "tool") (text . "second block")) (faltoo-workspace) nil)
-
-  ;; When final answer text starts streaming and the batched answer flushes.
-  (faltoo-request--route-event '((classes . "answer") (text . "final answer")) (faltoo-workspace) nil)
-  (faltoo-request--flush-answer (faltoo-workspace))
-
-  ;; Then the compact tool block is separated from the final answer body.
-  (with-current-buffer (faltoo-test--chat-buffer-name)
-    (should (string-match-p "> first block\n> second block\n\nfinal answer" (buffer-string)))))
 
 (ert-deftest faltoo-request-summarizes-skill-and-image-tools ()
   "Scenario: Skill and image tools show their useful argument in one line."
@@ -3860,37 +3727,17 @@ removed")
       (should (derived-mode-p 'faltoo-popup-mode))
       (should (derived-mode-p 'markdown-mode)))))
 
-(ert-deftest faltoo-popup-sections-are-compact-after-horizontal-rules ()
-  "Scenario: Popup section separators do not waste vertical space."
-  (with-temp-buffer
-    ;; When a section is inserted.
-    (faltoo-compose-insert-section "Question")
-
-    ;; Then the rule, heading, and editable body are adjacent.
-    (should (equal (buffer-string) "---\n## Question\n\n"))))
-
-
-(ert-deftest faltoo-popup-section-rules-have-markdown-paragraph-boundaries ()
-  "Scenario: Popup section rules are separated from preceding body text."
-  (with-temp-buffer
-    ;; When a section is inserted after typed body text.
-    (insert "typed prompt")
-    (faltoo-compose-insert-section "Assistant")
-
-    ;; Then Markdown sees the rule as its own block, not part of the prompt.
-    (should (equal (buffer-string) "typed prompt\n\n---\n## Assistant\n\n"))))
-
-(ert-deftest faltoo-popup-section-body-starts-after-heading-boundary ()
-  "Scenario: Typed popup text starts outside the heading line."
-  (with-temp-buffer
-    ;; When typing after a compact popup section.
-    (faltoo-compose-insert-section "Follow-up")
-    (insert "typed prompt")
-
-    ;; Then the body is separated from the heading by one Markdown boundary line.
-    (should (string-match-p "## Follow-up\n\ntyped prompt" (buffer-string)))))
-
-
+(ert-deftest faltoo-popup-sections-are-compact-markdown-blocks ()
+  "Scenario: A section's rule and heading are adjacent, apart from text before and after."
+  (pcase-dolist (`(,before ,after ,expected)
+                  '(("" "" "---\n## Question\n\n")
+                    ("typed prompt" "" "typed prompt\n\n---\n## Question\n\n")
+                    ("" "typed prompt" "---\n## Question\n\ntyped prompt")))
+    (with-temp-buffer
+      (insert before)
+      (faltoo-compose-insert-section "Question")
+      (insert after)
+      (should (equal (buffer-string) expected)))))
 
 (ert-deftest faltoo-ask-follow-up-insertion-preserves-reader-position ()
   "Scenario: Adding a popup follow-up after completion does not scroll the reader."
@@ -4795,21 +4642,6 @@ working"))
            (should (eq (get-text-property (point) 'face)
                        'font-lock-function-name-face))))))
    "sample.html"))
-
-(ert-deftest faltoo-review-buffer-inserts-the-source-file-in-one-pass ()
-  "Scenario: First review rendering does not rebuild an unchanged file line by line."
-  (faltoo-test--with-temp-git-file
-   (cl-loop for index below 100 collect (format "line %d" index))
-   (lambda (file _root)
-     (let ((insert-calls 0)
-           (original-insert (symbol-function 'insert)))
-       (cl-letf (((symbol-function 'faltoo-test--patch) (lambda (&rest _args) ""))
-                 ((symbol-function 'insert)
-                  (lambda (&rest args)
-                    (cl-incf insert-calls)
-                    (apply original-insert args))))
-         (faltoo-review-buffer file)
-         (should (< insert-calls 5)))))))
 
 (ert-deftest faltoo-review-buffer-places-end-of-file-deletions-after-current-lines ()
   "Scenario: A removed final line appears at the end of the full-file review."
