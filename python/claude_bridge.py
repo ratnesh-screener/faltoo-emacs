@@ -53,18 +53,20 @@ def _session_path(workspace: Path, session_id: str) -> Path:
     return _project_dir(workspace) / f"{session_id}.jsonl"
 
 
-def _load_state() -> dict[str, str]:
+def _read_json(path: Path) -> dict[str, Any]:
     try:
-        return json.loads(STATE_PATH.read_text(encoding="utf-8"))
+        return json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return {}
 
 
+def _write_json(path: Path, data: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+
 def _set_session_id(workspace: Path, session_id: str) -> None:
-    state = _load_state()
-    state[str(workspace)] = session_id
-    STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
-    STATE_PATH.write_text(json.dumps(state, indent=2), encoding="utf-8")
+    _write_json(STATE_PATH, {**_read_json(STATE_PATH), str(workspace): session_id})
 
 
 def _session_settings_path() -> Path:
@@ -73,26 +75,18 @@ def _session_settings_path() -> Path:
 
 def _session_settings(session_id: str) -> dict[str, str]:
     """Return the model and effort picked for SESSION_ID; resuming forgets the effort."""
-    try:
-        return json.loads(_session_settings_path().read_text(encoding="utf-8")).get(session_id, {})
-    except FileNotFoundError:
-        return {}
+    return _read_json(_session_settings_path()).get(session_id, {})
 
 
 def _set_session_setting(session_id: str, key: str, value: str) -> None:
-    path = _session_settings_path()
-    try:
-        settings = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        settings = {}
+    settings = _read_json(_session_settings_path())
     settings.setdefault(session_id, {})[key] = value
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(settings, indent=2), encoding="utf-8")
+    _write_json(_session_settings_path(), settings)
 
 
 def _session_id(workspace: Path) -> str:
     """Return the workspace's session, continuing Claude's latest when Faltoo chose none."""
-    session_id = _load_state().get(str(workspace))
+    session_id = _read_json(STATE_PATH).get(str(workspace))
     if session_id is None:
         sessions = sorted(_project_dir(workspace).glob("*.jsonl"), key=lambda path: path.stat().st_mtime)
         session_id = sessions[-1].stem if sessions else str(uuid4())
@@ -123,6 +117,16 @@ def _rate_limit_text(info: dict[str, Any]) -> str | None:
         for name, window in windows.items()
     ]
     return "Remaining limit: " + ", ".join(parts) if parts else None
+
+
+def _notice(text: str) -> str:
+    """Return the summary of a <task-notification>, or the generic notice."""
+    summary = re.search(r"<summary>(.*?)</summary>", text, re.S)
+    return summary.group(1) if summary else BACKGROUND_NOTICE
+
+
+def _modified(path: Path) -> str:
+    return datetime.fromtimestamp(path.stat().st_mtime).strftime("%-d %b %H:%M")
 
 
 def _background_text(summary: str) -> str:
@@ -214,8 +218,7 @@ class ClaudeTurns:
                 _emit_payload({"type": "status", "text": output.group(1).strip()})
             elif text.startswith("<task-notification>"):
                 # Claude folded a finished task into the running turn.
-                summary = re.search(r"<summary>(.*?)</summary>", text, re.S)
-                self.notice = summary.group(1) if summary else BACKGROUND_NOTICE
+                self.notice = _notice(text)
                 if self.turn is not None:
                     self._emit("status", self.notice)
             elif self.turn is not None and text == self.steer:
@@ -520,8 +523,7 @@ def _history(path: Path, workspace: Path, sidechain: bool = False) -> list[dict[
                 continue
             if attachment.get("commandMode") == "task-notification":
                 # A notification Claude folded into a running turn, shown inline live.
-                summary = re.search(r"<summary>(.*?)</summary>", attachment["prompt"], re.S)
-                messages.append({"role": "tool", "class": "tool", "text": summary.group(1) if summary else BACKGROUND_NOTICE})
+                messages.append({"role": "tool", "class": "tool", "text": _notice(attachment["prompt"])})
                 continue
             if (
                 item.get("type") not in {"user", "assistant"}
@@ -542,8 +544,7 @@ def _history(path: Path, workspace: Path, sidechain: bool = False) -> list[dict[
                     args = COMMAND_ARGS.search(text)
                     text = f"{name.group(1)} {args.group(1) if args else ''}".strip()
                 if (item.get("origin") or {}).get("kind") == "task-notification":
-                    summary = re.search(r"<summary>(.*?)</summary>", text, re.S)
-                    text = _background_text(summary.group(1) if summary else BACKGROUND_NOTICE)
+                    text = _background_text(_notice(text))
                 elif not text or text.startswith("[Request interrupted"):
                     continue
                 messages.append({"role": "user", "class": "user", "text": text})
@@ -588,9 +589,8 @@ def _tree_row(item: dict[str, Any], workspace: Path) -> dict[str, Any] | None:
     first = next(iter(content), {}) if isinstance(content, list) else {}
     if item["type"] == "user":
         if (item.get("origin") or {}).get("kind") == "task-notification":
-            summary = re.search(r"<summary>(.*?)</summary>", _content_text(content), re.S)
             return {"role": "user", "message_type": "message", "kind": "background",
-                    "preview": _tree_one_line(summary.group(1) if summary else BACKGROUND_NOTICE)}
+                    "preview": _tree_one_line(_notice(_content_text(content)))}
         if first.get("type") == "tool_result":
             output = first.get("content") or ""
             text = output if isinstance(output, str) else _content_text(output)
@@ -667,7 +667,7 @@ def subagents(workspace: Path) -> int:
                 "description": meta.get("description") or path.stem,
                 "agent_type": meta.get("agentType", ""),
                 "model": model,
-                "modified": datetime.fromtimestamp(path.stat().st_mtime).strftime("%-d %b %H:%M"),
+                "modified": _modified(path),
             }
         )
     print(json.dumps({"agents": agents}, ensure_ascii=False))
@@ -716,7 +716,7 @@ def sessions_list(workspace: Path) -> int:
         {
             "id": path.stem,
             "name": title,
-            "modified": datetime.fromtimestamp(path.stat().st_mtime).strftime("%-d %b %H:%M"),
+            "modified": _modified(path),
         }
         for path in paths
         if (title := _session_title(path)) is not None
