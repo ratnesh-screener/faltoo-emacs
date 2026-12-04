@@ -3761,6 +3761,29 @@ removed")
       (define-key faltoo-command-map (kbd "o") directory-binding)
       (define-key faltoo-command-map (kbd "z") nil))))
 
+(ert-deftest faltoo-review-star-cycles-through-uses-of-the-symbol-at-point ()
+  "Scenario: Like Vim's `*', review jumps to the symbol's next use and wraps."
+  (should (eq (lookup-key faltoo-review-mode-map (kbd "*")) #'faltoo-review-next-symbol))
+  (with-temp-buffer
+    (insert "def get_filings():\n    pass\n\n"
+            "def f():\n    filings = get_filings()\n\n"
+            "def g():\n    Get_filings = get_filings_all()\n    filings = get_filings()\n")
+    ;; Given point inside the definition's name.
+    (goto-char (point-min))
+    (search-forward "get_fil")
+    ;; When pressing * repeatedly.
+    ;; Then point visits the two calls, skipping `Get_filings' and
+    ;; `get_filings_all', then wraps to the definition.
+    (dolist (line '(5 9 1))
+      (faltoo-review-next-symbol)
+      (should (= (line-number-at-pos) line))
+      (should (looking-at-p "get_filings()"))))
+  ;; Off a symbol, it refuses.
+  (with-temp-buffer
+    (insert "  ")
+    (goto-char (point-min))
+    (should-error (faltoo-review-next-symbol) :type 'user-error)))
+
 (ert-deftest faltoo-reload-restores-review-mode-bindings ()
   "Scenario: Reload reapplies review bindings to the existing keymap."
   (let ((refresh-binding (lookup-key faltoo-review-mode-map (kbd "R"))))

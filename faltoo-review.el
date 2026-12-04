@@ -76,6 +76,7 @@
                    ("]" . faltoo-next-change)
                    ("[" . faltoo-prev-change)
                    ("=" . faltoo-show-change)
+                   ("*" . faltoo-review-next-symbol)
                    ("n" . faltoo-review-next-file)
                    ("p" . faltoo-review-prev-file)
                    ("N" . faltoo-next-comment)
@@ -83,6 +84,20 @@
                    ("S" . faltoo-stage-current-file)
                    ("U" . faltoo-unstage-current-file)))
   (keymap-set faltoo-review-mode-map (car binding) (cdr binding)))
+
+(defun faltoo-review-next-symbol ()
+  "Jump to the next use of the symbol at point, wrapping, like Vim's `*'."
+  (interactive)
+  (let ((regexp (concat "\\_<" (regexp-quote (or (thing-at-point 'symbol t)
+                                                 (user-error "No symbol at point")))
+                        "\\_>"))
+        (case-fold-search nil))
+    (goto-char (cdr (bounds-of-thing-at-point 'symbol)))
+    ;; After the last use, continue from the top.
+    (unless (re-search-forward regexp nil t)
+      (goto-char (point-min))
+      (re-search-forward regexp))
+    (goto-char (match-beginning 0))))
 
 (defun faltoo-review-cycle-view ()
   "Cycle full, removed-only, and added-only views, retaining unchanged context."

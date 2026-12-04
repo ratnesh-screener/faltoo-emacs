@@ -53,6 +53,7 @@ Single keys in review:
 |---|---|
 | `n` / `p` | Next/previous file |
 | `]` / `[` / `=` | Next/previous change / recenter change |
+| `*` | Next use of the symbol at point, wrapping (Vim's `*`) |
 | `g` / `G` | Top/bottom |
 | `a` / `l` | Ask / last response |
 | `c` / `C` | Line/region comment / file comment |
