@@ -117,45 +117,51 @@ The result is (BEG END START-LINE END-LINE CODE)."
         (match-string 1 name)
       "text")))
 
+(declare-function faltoo-bridge-command-for-workspace "faltoo-bridge")
+(declare-function faltoo-queue-count "faltoo-queue")
+(declare-function faltoo-queue-paused-p "faltoo-queue")
+(declare-function faltoo-comments-count "faltoo-comments")
+(defvar faltoo-local-faltoobot-command)
+(defvar faltoo-queue-paused-workspaces)
+(defvar faltoo-comments)
+(defvar faltoo-chat-workspace)
+
 (defun faltoo-status--label (workspace)
-  "Return the mode-line label for WORKSPACE."
-  (let ((command (and (boundp 'faltoo-faltoobot-command) faltoo-faltoobot-command)))
-    (when (and workspace
-               (boundp 'faltoo-faltoobot-workspace-commands)
-               (hash-table-p faltoo-faltoobot-workspace-commands))
-      (setq command (or (gethash workspace faltoo-faltoobot-workspace-commands) command)))
+  "Return the mode-line label for WORKSPACE's core."
+  (let ((command (faltoo-bridge-command-for-workspace workspace)))
     ;; The transcript's mode name already says Faltoo; name only the core.
-    (cond
-     ((eq command 'claude) "Claude")
-     ((and command
-           (boundp 'faltoo-local-faltoobot-command)
-           (equal command faltoo-local-faltoobot-command))
-      "beta")
-     (t "FaltooBot"))))
+    (cond ((eq command 'claude) "Claude")
+          ((equal command faltoo-local-faltoobot-command) "beta")
+          (t "FaltooBot"))))
+
+(defvar-local faltoo--status-workspace nil
+  "This buffer's (DIRECTORY . WORKSPACE), so redisplay need not search the disk.")
 
 (defun faltoo-status-string ()
   "Return a compact status string for mode-line use."
-  (let* ((parts nil)
-         (workspace (or (and (boundp 'faltoo-chat-workspace) faltoo-chat-workspace)
-                        (when-let ((root (locate-dominating-file default-directory ".git")))
-                          (file-truename root))
-                        (file-truename default-directory))))
-    (when (and workspace (faltoo-workspace-submitting-p workspace))
-      (push "answering" parts))
-    (when (and workspace (fboundp 'faltoo-queue-count))
-      (let ((count (faltoo-queue-count workspace)))
-        (when (> count 0)
-          (push (format "%d queued" count) parts))))
-    (when (and workspace (fboundp 'faltoo-queue-paused-p)
-               (faltoo-queue-paused-p workspace))
-      (push "paused" parts))
-    (when (fboundp 'faltoo-comments-count)
-      (let ((count (faltoo-comments-count workspace)))
-        (when (> count 0)
-          (push (format "%d comment%s" count (if (= count 1) "" "s")) parts))))
+  ;; Mode lines redisplay constantly, so the workspace is cached per
+  ;; directory and empty comment and pause tables are not searched.
+  (let* ((workspace
+          (or (bound-and-true-p faltoo-chat-workspace)
+              (cdr (if (equal (car faltoo--status-workspace) default-directory)
+                       faltoo--status-workspace
+                     (setq faltoo--status-workspace
+                           (cons default-directory
+                                 (file-truename (or (locate-dominating-file default-directory ".git")
+                                                    default-directory))))))))
+         (queued (faltoo-queue-count workspace))
+         (comments (if (zerop (hash-table-count faltoo-comments))
+                       0
+                     (faltoo-comments-count workspace)))
+         (parts (delq nil (list (and (faltoo-workspace-submitting-p workspace) "answering")
+                                (and (> queued 0) (format "%d queued" queued))
+                                (and (> (hash-table-count faltoo-queue-paused-workspaces) 0)
+                                     (faltoo-queue-paused-p workspace)
+                                     "paused")
+                                (and (> comments 0)
+                                     (format "%d comment%s" comments (if (= comments 1) "" "s")))))))
     (if parts
-        (concat " " (faltoo-status--label workspace) ":"
-                (string-join (nreverse parts) " · "))
+        (concat " " (faltoo-status--label workspace) ":" (string-join parts " · "))
       "")))
 
 (unless (member '(:eval (faltoo-status-string)) global-mode-string)

@@ -27,10 +27,10 @@
   (add-hook 'kill-buffer-query-functions #'faltoo-queue-confirm-kill nil t))
 
 (defun faltoo-queue-buffer-name-for (workspace)
-  "Return the queue buffer name for WORKSPACE."
-  (format "*Faltoo Queue: %s*"
-          (file-name-nondirectory
-           (directory-file-name (file-name-as-directory (file-truename workspace))))))
+  "Return the queue buffer name for WORKSPACE.
+Only the folder name matters, so the path is not resolved: the mode line
+asks for it on every redisplay."
+  (format "*Faltoo Queue: %s*" (file-name-nondirectory (directory-file-name workspace))))
 
 (defun faltoo-queue-buffer (&optional workspace)
   "Return the editable queue buffer for WORKSPACE."

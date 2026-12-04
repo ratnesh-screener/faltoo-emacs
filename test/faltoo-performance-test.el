@@ -73,6 +73,16 @@
         (dotimes (_ 200)
           (faltoo-ask--context)))))))
 
+(ert-deftest faltoo-performance-mode-line-status-is-cheap-when-idle ()
+  "Scenario: The mode-line status, evaluated on every redisplay, costs little when idle."
+  (faltoo-perf--with-temp-git-file
+   10
+   (lambda (_file _root)
+     (faltoo-status-string)
+     ;; 1000 redisplays of one mode line; the uncached status took about 0.16s.
+     (faltoo-perf--should-finish-under
+      0.08 (lambda () (dotimes (_ 1000) (faltoo-status-string)))))))
+
 (ert-deftest faltoo-performance-large-review-first-render-stays-interactive ()
   "Scenario: Building a large full-file review stays interactive."
   (faltoo-perf--with-temp-git-file
