@@ -528,23 +528,23 @@ Magit builds region patches from the full hunks, so context stays intact."
   (interactive)
   (faltoo-review--apply-hunks t))
 
+(defun faltoo-review--apply-file (apply verb)
+  "Run Magit's APPLY on the reviewed file, then report VERB."
+  (let ((file (faltoo-current-file)))
+    (funcall apply (list file))
+    (faltoo-review-refresh-buffer)
+    (faltoo-comments-refresh (faltoo-workspace))
+    (message "%s %s" verb (faltoo-relative-file file))))
+
 (defun faltoo-stage-current-file ()
   "Stage the reviewed source file through Magit."
   (interactive)
-  (let ((file (faltoo-current-file)))
-    (magit-stage-files (list file))
-    (faltoo-review-refresh-buffer)
-    (faltoo-comments-refresh (faltoo-workspace))
-    (message "Staged %s" (faltoo-relative-file file))))
+  (faltoo-review--apply-file #'magit-stage-files "Staged"))
 
 (defun faltoo-unstage-current-file ()
   "Unstage the reviewed source file through Magit."
   (interactive)
-  (let ((file (faltoo-current-file)))
-    (magit-unstage-files (list file))
-    (faltoo-review-refresh-buffer)
-    (faltoo-comments-refresh (faltoo-workspace))
-    (message "Unstaged %s" (faltoo-relative-file file))))
+  (faltoo-review--apply-file #'magit-unstage-files "Unstaged"))
 
 (defun faltoo-review--move-change (direction)
   "Move to the next changed hunk in DIRECTION, wrapping at the buffer edge."

@@ -64,37 +64,60 @@
   "Insert dim help TEXT."
   (insert "\n" (propertize text 'face 'faltoo-popup-meta-face) "\n"))
 
-(defun faltoo-session-workspace ()
-  "Return the workspace for commands run from source, popup, or transcript buffers."
-  (faltoo-active-workspace))
-
 (defconst faltoo-session-commands
-  '(((command . "/name") (preview . "name the current session"))
-    ((command . "/reset") (preview . "start a fresh session"))
-    ((command . "/resume") (preview . "resume another session"))
-    ((command . "/status") (preview . "show Faltoo status"))
-    ((command . "/steer") (preview . "nudge the running Claude answer"))
-    ((command . "/btw") (preview . "ask Claude a side question, kept out of the session"))
-    ((command . "/compact") (preview . "summarize the Claude conversation to free context"))
-    ((command . "/model") (preview . "switch the Claude model for this session"))
-    ((command . "/effort") (preview . "set Claude's reasoning effort for this session"))
-    ((command . "/tree") (preview . "inspect current session messages")))
-  "Built-in Faltoo session commands handled by Emacs.")
+  '(("/name" "name the current session" faltoo-session-name)
+    ("/reset" "start a fresh session" faltoo-session-reset)
+    ("/resume" "resume another session" faltoo-session-resume)
+    ("/status" "show Faltoo status" faltoo-session-status)
+    ("/steer" "nudge the running Claude answer" faltoo-session-steer)
+    ("/btw" "ask Claude a side question, kept out of the session" faltoo-session-btw)
+    ("/compact" "summarize the Claude conversation to free context" faltoo-session-compact)
+    ("/model" "switch the Claude model for this session" faltoo-session-model)
+    ("/effort" "set Claude's reasoning effort for this session" faltoo-session-effort)
+    ("/tree" "inspect current session messages" faltoo-session-tree))
+  "Built-in session commands handled by Emacs: name, description, command.")
+
+(defun faltoo-session-pick (prompt items label annotation &optional duplicate)
+  "Return the item of ITEMS picked by its LABEL, offered in ITEMS' order.
+ANNOTATION returns an item's completion annotation. A repeated label gets
+\" · \" and DUPLICATE's text for its item, so each stays selectable."
+  (let* ((seen nil)
+         (choices (mapcar (lambda (item)
+                            (let ((name (funcall label item)))
+                              (prog1 (cons (if (member name seen)
+                                               (format "%s · %s" name (funcall duplicate item))
+                                             name)
+                                           item)
+                                (push name seen))))
+                          items))
+         (labels (mapcar #'car choices))
+         (choice (completing-read
+                  prompt
+                  (lambda (string pred action)
+                    (if (eq action 'metadata)
+                        `(metadata (display-sort-function . identity)
+                                   (cycle-sort-function . identity)
+                                   (annotation-function
+                                    . ,(lambda (choice)
+                                         (when-let* ((text (funcall annotation
+                                                                    (cdr (assoc choice choices)))))
+                                           (propertize text 'face 'completions-annotations)))))
+                      (complete-with-action action labels string pred)))
+                  nil t)))
+    (cdr (assoc choice choices))))
 
 (defun faltoo-session-reset ()
   "Start a fresh Faltoo session for the current workspace."
   (interactive)
-  (let ((info (faltoo-bridge-reset-session (faltoo-session-workspace))))
-    (when (fboundp 'faltoo-chat-refresh)
-      (faltoo-chat-refresh))
+  (let ((info (faltoo-bridge-reset-session (faltoo-active-workspace))))
+    (faltoo-chat-refresh)
     (message "Faltoo session reset: %s" (alist-get 'session_id info))))
 
 (defun faltoo-session-name (name)
   "Rename the current Faltoo session to NAME. Empty NAME clears it."
   (interactive (list (read-string "Session name (empty clears): ")))
-  (let ((info (faltoo-bridge-name-session name (faltoo-session-workspace))))
-    (when (fboundp 'faltoo-chat-refresh)
-      (faltoo-chat-refresh))
+  (let ((info (faltoo-bridge-name-session name (faltoo-active-workspace))))
+    (faltoo-chat-refresh)
     (message "Faltoo session named: %s" (alist-get 'session_id info))))
 
 
@@ -145,7 +168,7 @@ empty text is refused unless ALLOW-EMPTY."
 (defun faltoo-session-steer ()
   "Steer the running Claude answer; Claude takes the text at its next step."
   (interactive)
-  (let ((workspace (faltoo-session-workspace)))
+  (let ((workspace (faltoo-active-workspace)))
     (unless (and (faltoo-bridge-claude-p workspace)
                  (gethash workspace faltoo-request-processes))
       (user-error "No running Claude answer to steer"))
@@ -164,7 +187,7 @@ empty text is refused unless ALLOW-EMPTY."
 (defun faltoo-session-compact ()
   "Compact the Claude conversation; an optional focus says what the summary keeps."
   (interactive)
-  (let ((workspace (faltoo-session-workspace)))
+  (let ((workspace (faltoo-active-workspace)))
     (unless (faltoo-bridge-claude-p workspace)
       (user-error "Compacting needs the Claude core"))
     (when (faltoo-workspace-submitting-p workspace)
@@ -184,45 +207,32 @@ empty text is refused unless ALLOW-EMPTY."
 (defun faltoo-session-model ()
   "Switch the Claude model for this session; the current one is annotated."
   (interactive)
-  (let* ((workspace (faltoo-session-workspace))
+  (let* ((workspace (faltoo-active-workspace))
          (reply (faltoo-session--claude-models workspace))
-         (models (mapcar (lambda (model) (cons (alist-get 'displayName model) model))
-                         (alist-get 'models reply)))
-         (choice (completing-read
-                  "Model: "
-                  (faltoo-session-completion-table
-                   (mapcar #'car models)
-                   (lambda (label)
-                     (let ((model (cdr (assoc label models))))
-                       (propertize (format "  %s%s"
-                                           (if (equal (alist-get 'resolvedModel model)
-                                                      (alist-get 'model reply))
-                                               "current · " "")
-                                           (alist-get 'description model))
-                                   'face 'completions-annotations))))
-                  nil t))
-         (value (alist-get 'value (cdr (assoc choice models)))))
-    (faltoo-bridge-claude-request workspace "set-model" `((value . ,value)))
-    (message "Claude model: %s" choice)))
+         (model (faltoo-session-pick
+                 "Model: " (alist-get 'models reply)
+                 (lambda (model) (alist-get 'displayName model))
+                 (lambda (model)
+                   (format "  %s%s"
+                           (if (equal (alist-get 'resolvedModel model) (alist-get 'model reply))
+                               "current · " "")
+                           (alist-get 'description model))))))
+    (faltoo-bridge-claude-request workspace "set-model" `((value . ,(alist-get 'value model))))
+    (message "Claude model: %s" (alist-get 'displayName model))))
 
 (defun faltoo-session-effort ()
   "Set Claude's reasoning effort from the levels the current model supports."
   (interactive)
-  (let* ((workspace (faltoo-session-workspace))
+  (let* ((workspace (faltoo-active-workspace))
          (reply (faltoo-session--claude-models workspace))
          (model (cl-find (alist-get 'model reply) (alist-get 'models reply)
                          :key (lambda (model) (alist-get 'resolvedModel model))
                          :test #'equal))
          (levels (or (alist-get 'supportedEffortLevels model)
                      (user-error "%s has no effort levels" (alist-get 'model reply))))
-         (choice (completing-read
-                  "Effort: "
-                  (faltoo-session-completion-table
-                   levels
-                   (lambda (level)
-                     (when (equal level (alist-get 'effort reply))
-                       (propertize "  current" 'face 'completions-annotations))))
-                  nil t)))
+         (choice (faltoo-session-pick
+                  "Effort: " levels #'identity
+                  (lambda (level) (and (equal level (alist-get 'effort reply)) "  current")))))
     (faltoo-bridge-claude-request workspace "set-effort" `((value . ,choice)))
     (message "Claude effort: %s" choice)))
 
@@ -239,7 +249,7 @@ empty text is refused unless ALLOW-EMPTY."
   "Ask Claude a side question, answered from an unsaved fork of the session.
 The answer streams into a reusable buffer shown without taking focus."
   (interactive)
-  (let ((workspace (faltoo-session-workspace)))
+  (let ((workspace (faltoo-active-workspace)))
     (unless (faltoo-bridge-claude-p workspace)
       (user-error "Side questions need the Claude core"))
     (faltoo-popup-read "Side question" workspace
@@ -282,7 +292,7 @@ The answer streams into a reusable buffer shown without taking focus."
 (defun faltoo-session-tree ()
   "Open the current Faltoo session transcript inspector."
   (interactive)
-  (faltoo-tree-open (faltoo-session-workspace)))
+  (faltoo-tree-open (faltoo-active-workspace)))
 
 (defun faltoo-session-status--pretty-json (text)
   "Return pretty JSON for TEXT, or TEXT when parsing fails."
@@ -316,7 +326,7 @@ The answer streams into a reusable buffer shown without taking focus."
 (defun faltoo-session-status ()
   "Show current Faltoo status in a temporary popup."
   (interactive)
-  (let* ((status (faltoo-bridge-status (faltoo-session-workspace)))
+  (let* ((status (faltoo-bridge-status (faltoo-active-workspace)))
          (buf (faltoo-popup-buffer "*Faltoo Status*" #'faltoo-popup-mode)))
     (with-current-buffer buf
       (setq default-directory (file-name-as-directory (alist-get 'workspace status)))
@@ -329,76 +339,31 @@ The answer streams into a reusable buffer shown without taking focus."
         (setq buffer-read-only t)))
     (faltoo-popup-show buf 100 30)))
 
-(defun faltoo-session-completion-table (labels &optional annotate)
-  "Return a completion table that preserves FaltooBot's LABELS order.
-ANNOTATE, when non-nil, returns the annotation for a label."
-  (lambda (string pred action)
-    (if (eq action 'metadata)
-        `(metadata
-          (display-sort-function . identity)
-          (cycle-sort-function . identity)
-          (annotation-function . ,annotate))
-      (complete-with-action action labels string pred))))
-
 (defun faltoo-session-resume (&optional session-id)
-  "Resume Faltoo SESSION-ID for the current workspace."
+  "Resume SESSION-ID, or a picked session, for the current workspace."
   (interactive)
-  (let* ((sessions (faltoo-bridge-list-sessions (faltoo-session-workspace)))
-         (labeled (let (seen)
-                    (mapcar (lambda (session)
-                              (let* ((id (alist-get 'id session))
-                                     (name (or (alist-get 'name session) id))
-                                     ;; Repeated titles keep their short id to stay selectable.
-                                     (label (if (member name seen)
-                                                (format "%s · %s" name (string-limit id 8))
-                                              name)))
-                                (push name seen)
-                                (cons label session)))
-                            sessions)))
-         (choice (or session-id
-                     (completing-read
-                      "Resume session: "
-                      (faltoo-session-completion-table
-                       (mapcar #'car labeled)
-                       (lambda (label)
-                         (let ((session (cdr (assoc label labeled))))
-                           (when-let ((modified (alist-get 'modified session)))
-                             (propertize (format "  %s · %s" modified
-                                                 (string-limit (alist-get 'id session) 8))
-                                         'face 'completions-annotations)))))
-                      nil t)))
-         (selected (or (cdr (assoc choice labeled))
-                       (cl-find choice sessions
-                                :key (lambda (session) (alist-get 'id session))
-                                :test #'string=)))
-         (info (faltoo-bridge-resume-session (or (alist-get 'id selected) choice)
-                                             (faltoo-session-workspace))))
-    (when (fboundp 'faltoo-chat-refresh)
-      (faltoo-chat-refresh))
+  (let* ((workspace (faltoo-active-workspace))
+         (session-id
+          (or session-id
+              (alist-get 'id (faltoo-session-pick
+                              "Resume session: " (faltoo-bridge-list-sessions workspace)
+                              (lambda (session) (or (alist-get 'name session) (alist-get 'id session)))
+                              (lambda (session)
+                                (when-let* ((modified (alist-get 'modified session)))
+                                  (format "  %s · %s" modified
+                                          (string-limit (alist-get 'id session) 8))))
+                              (lambda (session) (string-limit (alist-get 'id session) 8))))))
+         (info (faltoo-bridge-resume-session session-id workspace)))
+    (faltoo-chat-refresh)
     (message "Faltoo session resumed: %s" (alist-get 'session_id info))))
 
 (defun faltoo-run-session-command ()
   "Run a built-in Faltoo session command."
   (interactive)
-  (let* ((labels (mapcar (lambda (cmd)
-                           (format "%s — %s"
-                                   (alist-get 'command cmd)
-                                   (alist-get 'preview cmd)))
-                         faltoo-session-commands))
-         (choice (completing-read "Command: " labels nil t))
-         (command (alist-get 'command (nth (cl-position choice labels :test #'string=)
-                                           faltoo-session-commands))))
-    (pcase command
-      ("/reset" (faltoo-session-reset))
-      ("/name" (call-interactively #'faltoo-session-name))
-      ("/resume" (faltoo-session-resume))
-      ("/status" (faltoo-session-status))
-      ("/steer" (faltoo-session-steer))
-      ("/btw" (faltoo-session-btw))
-      ("/compact" (faltoo-session-compact))
-      ("/model" (faltoo-session-model))
-      ("/effort" (faltoo-session-effort))
-      ("/tree" (faltoo-session-tree)))))
+  (call-interactively
+   (nth 2 (faltoo-session-pick "Command: " faltoo-session-commands
+                               (lambda (command) (format "%s — %s" (car command) (cadr command)))
+                               #'ignore))))
 
 (defun faltoo-insert-file-reference ()
   "Insert a backtick file reference using Git tracked/untracked files."
@@ -422,32 +387,16 @@ Claude reads images from paths in the prompt."
 (defun faltoo-insert-prompt-template ()
   "Insert the selected saved Faltoo prompt template."
   (interactive)
-  (let* ((commands (faltoo-bridge-slash-commands))
-         (labels (let (seen)
-                   (mapcar (lambda (cmd)
-                             (let* ((name (alist-get 'command cmd))
-                                    (preview (or (alist-get 'preview cmd) ""))
-                                    (label (if (string-empty-p preview)
-                                               name
-                                             (format "%s — %s" name preview))))
-                               (push label seen)
-                               ;; A prompt copied between sources stays selectable.
-                               (if (member label (cdr seen))
-                                   (format "%s · %s" label (alist-get 'source cmd))
-                                 label)))
-                           commands)))
-         (choice (completing-read
-                  "Command: "
-                  (faltoo-session-completion-table
-                   labels
-                   (lambda (label)
-                     (when-let ((source (alist-get 'source
-                                                   (nth (cl-position label labels :test #'string=)
-                                                        commands))))
-                       (propertize (concat "  " source) 'face 'completions-annotations))))
-                  nil t))
-         (index (cl-position choice labels :test #'string=))
-         (command (nth index commands)))
+  (let ((command (faltoo-session-pick
+                  "Command: " (faltoo-bridge-slash-commands)
+                  (lambda (command)
+                    (let ((preview (or (alist-get 'preview command) "")))
+                      (if (string-empty-p preview)
+                          (alist-get 'command command)
+                        (format "%s — %s" (alist-get 'command command) preview))))
+                  (lambda (command) (concat "  " (alist-get 'source command)))
+                  ;; A prompt copied between sources stays selectable.
+                  (lambda (command) (alist-get 'source command)))))
     (insert (or (alist-get 'template command)
                 (alist-get 'command command)))))
 

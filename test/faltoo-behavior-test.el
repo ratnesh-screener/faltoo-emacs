@@ -944,7 +944,7 @@ Task completed."
       (cl-letf (((symbol-function 'completing-read)
                  (lambda (&rest _args) "/reset — start a fresh session"))
                 ((symbol-function 'faltoo-session-reset)
-                 (lambda () (setq reset-called t))))
+                 (lambda () (interactive) (setq reset-called t))))
 
         ;; When choosing /reset from the command picker.
         (faltoo-run-session-command))
@@ -957,7 +957,7 @@ Task completed."
   "Scenario: Resume picker preserves the session order returned by FaltooBot."
   (let (completion-labels resumed-session)
     ;; Given FaltooBot already returns sessions in the right recency order.
-    (cl-letf (((symbol-function 'faltoo-session-workspace) (lambda () "/repo/"))
+    (cl-letf (((symbol-function 'faltoo-active-workspace) (lambda () "/repo/"))
               ((symbol-function 'faltoo-bridge-list-sessions)
                (lambda (_workspace)
                  '(((id . "latest") (name . "latest - 12 Jun"))
@@ -988,7 +988,7 @@ Task completed."
   "Scenario: Claude session titles stay clean; time and id are completion annotations."
   (let (labels annotations resumed-session)
     ;; Given two Claude sessions share a title.
-    (cl-letf (((symbol-function 'faltoo-session-workspace) (lambda () "/repo/"))
+    (cl-letf (((symbol-function 'faltoo-active-workspace) (lambda () "/repo/"))
               ((symbol-function 'faltoo-bridge-list-sessions)
                (lambda (_workspace)
                  '(((id . "aaaaaaaa-1111") (name . "Bridge fix") (modified . "5 Oct 13:58"))
@@ -1116,11 +1116,10 @@ Task completed."
 
 (ert-deftest faltoo-session-steer-writes-into-the-running-claude-answer ()
   "Scenario: /steer sends popup text straight into the running Claude answer."
-  (should (assoc "/steer" (mapcar (lambda (cmd) (cons (alist-get 'command cmd) cmd))
-                                  faltoo-session-commands)))
+  (should (assoc "/steer" faltoo-session-commands))
   (let ((faltoo-request-processes (make-hash-table :test #'equal))
         sent queued)
-    (cl-letf (((symbol-function 'faltoo-session-workspace) (lambda () "/repo/"))
+    (cl-letf (((symbol-function 'faltoo-active-workspace) (lambda () "/repo/"))
               ((symbol-function 'faltoo-bridge-claude-p) (lambda (_workspace) t))
               ((symbol-function 'faltoo-popup-read)
                (lambda (title workspace on-submit &rest _)
@@ -1150,11 +1149,10 @@ Task completed."
 
 (ert-deftest faltoo-session-btw-streams-a-side-answer-into-a-reusable-buffer ()
   "Scenario: /btw answers in its own buffer without taking focus; a new one replaces it."
-  (should (assoc "/btw" (mapcar (lambda (cmd) (cons (alist-get 'command cmd) cmd))
-                                faltoo-session-commands)))
+  (should (assoc "/btw" faltoo-session-commands))
   (let ((questions '("How many words?" "Which file?"))
         calls)
-    (cl-letf (((symbol-function 'faltoo-session-workspace) (lambda () "/tmp/repo/"))
+    (cl-letf (((symbol-function 'faltoo-active-workspace) (lambda () "/tmp/repo/"))
               ((symbol-function 'faltoo-bridge-claude-p) (lambda (_workspace) t))
               ((symbol-function 'faltoo-popup-read)
                (lambda (title _workspace on-submit &rest _)
@@ -1198,7 +1196,7 @@ Task completed."
   "Scenario: The /tree command opens the structured transcript inspector."
   (let (opened-workspace)
     ;; Given a current workspace exists.
-    (cl-letf (((symbol-function 'faltoo-session-workspace) (lambda () "/repo"))
+    (cl-letf (((symbol-function 'faltoo-active-workspace) (lambda () "/repo"))
               ((symbol-function 'faltoo-tree-open)
                (lambda (workspace) (setq opened-workspace workspace))))
 
@@ -2249,8 +2247,11 @@ Task completed."
       (should (save-excursion
                 (search-forward "second question" nil t)))
 
-      ;; Then the editable draft prompt is skipped by next-user navigation.
-      (should-error (faltoo-chat-next-user-message) :type 'user-error))))
+      ;; Then the editable draft prompt is skipped by next-user navigation,
+      ;; and point stays on the last message.
+      (let ((last (point)))
+        (should-error (faltoo-chat-next-user-message) :type 'user-error)
+        (should (= (point) last))))))
 
 (ert-deftest faltoo-chat-user-message-navigation-has-transcript-bindings ()
   "Scenario: Transcript buffers expose explicit previous/next user-turn bindings."
@@ -3055,7 +3056,7 @@ removed")
                                          ("" "  current" "" ""))))
     (pcase-let ((`(,command ,pick ,request ,value ,labels ,annotations) case)
                 (requests nil) (shown nil))
-      (cl-letf (((symbol-function 'faltoo-session-workspace) (lambda () "/repo/"))
+      (cl-letf (((symbol-function 'faltoo-active-workspace) (lambda () "/repo/"))
                 ((symbol-function 'faltoo-bridge-claude-p) (lambda (_workspace) t))
                 ;; Given Claude runs Opus 5.5 at medium effort.
                 ((symbol-function 'faltoo-bridge-claude-request)
@@ -3093,11 +3094,10 @@ removed")
 
 (ert-deftest faltoo-session-compact-sends-its-focus-as-a-request ()
   "Scenario: /compact asks for an optional focus and runs as a request in the transcript."
-  (should (assoc "/compact" (mapcar (lambda (cmd) (cons (alist-get 'command cmd) cmd))
-                                    faltoo-session-commands)))
+  (should (assoc "/compact" faltoo-session-commands))
   (faltoo-test--claude-workspace
    (lambda (workspace process sent)
-     (cl-letf (((symbol-function 'faltoo-session-workspace) (lambda () workspace))
+     (cl-letf (((symbol-function 'faltoo-active-workspace) (lambda () workspace))
                ((symbol-function 'faltoo-popup-read)
                 (lambda (title popup-workspace on-submit allow-empty)
                   ;; The focus is optional.

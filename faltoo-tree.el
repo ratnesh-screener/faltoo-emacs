@@ -659,9 +659,8 @@
         (delete-region (point) (point-max))
         (write-region nil nil path nil 'silent)))
     (faltoo-tree-refresh-stream)
-    (when (fboundp 'faltoo-chat-refresh)
-      (faltoo-chat-refresh faltoo-tree-workspace)
-      (goto-char (point-max)))))
+    (faltoo-chat-refresh faltoo-tree-workspace)
+    (goto-char (point-max))))
 
 (defun faltoo-tree--prune-messages-json ()
   "Prune FaltooBot messages.json from the selected row onward."
@@ -674,9 +673,8 @@
       (setf (alist-get 'messages faltoo-tree-payload) (vconcat (cl-subseq faltoo-tree-messages 0 index)))
       (write-region (concat (faltoo-tree--json faltoo-tree-payload) "\n") nil faltoo-tree-path)
       (faltoo-tree-refresh)
-      (when (fboundp 'faltoo-chat-refresh)
-        (faltoo-chat-refresh faltoo-tree-workspace)
-        (goto-char (point-max))))))
+      (faltoo-chat-refresh faltoo-tree-workspace)
+      (goto-char (point-max)))))
 
 (provide 'faltoo-tree)
 ;;; faltoo-tree.el ends here

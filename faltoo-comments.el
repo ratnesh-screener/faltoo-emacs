@@ -195,7 +195,7 @@ Prefer its worktree row: deleted rows above it carry the same line number."
                                            (t "Faltoo Review Comment")))
         (faltoo-compose-insert-meta (if chat "Transcript" "File") file)
         (unless file-level
-          (faltoo-compose-insert-meta "Range" (if (= start end) (format "line %d" start) (format "lines %d-%d" start end)))
+          (faltoo-compose-insert-meta "Range" (faltoo-comments--display-range target))
           (faltoo-compose-insert-section "Code")
           (faltoo-compose-insert-code code language))
         (faltoo-compose-insert-help "C-c C-c save · C-c C-k/C-g close · C-c C-f file")

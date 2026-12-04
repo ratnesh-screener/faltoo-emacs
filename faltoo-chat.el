@@ -253,30 +253,24 @@ On a transcript `Agent:' line, open that sub-agent directly."
       (user-error "Sub-agent inspection needs the Claude core"))
     (let* ((agents (or (faltoo-bridge-subagents workspace)
                        (user-error "No sub-agents in this Claude session")))
-           (labels (mapcar (lambda (agent) (alist-get 'description agent)) agents))
            (at-point (save-excursion
                        (beginning-of-line)
                        ;; The line may name the model: "> Agent (sonnet): description".
                        (and (looking-at "> Agent\\(?: ([^)]*)\\)?: \\(.*\\)$")
                             (match-string-no-properties 1))))
-           (choice (if (member at-point labels)
-                       at-point
-                     (completing-read
-                      "Sub-agent: "
-                      (faltoo-session-completion-table
-                       labels
-                       (lambda (label)
-                         (let ((agent (nth (cl-position label labels :test #'string=) agents)))
-                           (propertize (concat "  " (string-join
-                                                     (seq-remove #'string-empty-p
-                                                                 (list (alist-get 'agent_type agent)
-                                                                       (alist-get 'model agent)
-                                                                       (alist-get 'modified agent)))
-                                                     " · "))
-                                       'face 'completions-annotations))))
-                      nil t)))
-           (agent (nth (cl-position choice labels :test #'string=) agents))
-           (buf (get-buffer-create (format "*Faltoo Agent: %s*" choice))))
+           (agent (or (cl-find at-point agents :test #'equal
+                               :key (lambda (agent) (alist-get 'description agent)))
+                      (faltoo-session-pick
+                       "Sub-agent: " agents
+                       (lambda (agent) (alist-get 'description agent))
+                       (lambda (agent)
+                         (concat "  " (string-join
+                                       (seq-remove #'string-empty-p
+                                                   (list (alist-get 'agent_type agent)
+                                                         (alist-get 'model agent)
+                                                         (alist-get 'modified agent)))
+                                       " · "))))))
+           (buf (get-buffer-create (format "*Faltoo Agent: %s*" (alist-get 'description agent)))))
       (with-current-buffer buf
         (faltoo-agent-mode)
         (setq default-directory workspace
@@ -310,37 +304,32 @@ On a transcript `Agent:' line, open that sub-agent directly."
   (let ((default-directory (file-name-as-directory directory)))
     (faltoo-chat-refresh (faltoo-git-root))))
 
-(defun faltoo-chat-prev-user-message ()
-  "Jump to the previous persisted user message heading in the transcript."
-  (interactive)
-  (when (and (markerp faltoo-chat-prompt-heading-marker)
-             (>= (point) faltoo-chat-prompt-heading-marker))
-    (goto-char faltoo-chat-prompt-heading-marker))
-  (beginning-of-line)
-  (when (looking-at "^# User$")
-    (forward-line -1))
-  (let (found)
-    (while (and (not found) (re-search-backward "^# User$" nil t))
+(defun faltoo-chat--user-message (direction)
+  "Move to the next user heading in DIRECTION (1 or -1), skipping the prompt's."
+  (let ((origin (point))
+        found)
+    ;; Leave the heading point is on, so it is not found again.
+    (forward-line (if (> direction 0) 1 0))
+    (while (and (not found)
+                (if (> direction 0)
+                    (re-search-forward "^# User$" nil t)
+                  (re-search-backward "^# User$" nil t)))
       (unless (and (markerp faltoo-chat-prompt-heading-marker)
                    (= (match-beginning 0) faltoo-chat-prompt-heading-marker))
         (setq found (match-beginning 0))))
+    (goto-char (or found origin))
     (unless found
-      (user-error "No previous user message"))))
+      (user-error "No %s user message" (if (> direction 0) "next" "previous")))))
+
+(defun faltoo-chat-prev-user-message ()
+  "Jump to the previous persisted user message heading in the transcript."
+  (interactive)
+  (faltoo-chat--user-message -1))
 
 (defun faltoo-chat-next-user-message ()
   "Jump to the next persisted user message heading in the transcript."
   (interactive)
-  (beginning-of-line)
-  (when (looking-at "^# User$")
-    (forward-line 1))
-  (let (found)
-    (while (and (not found) (re-search-forward "^# User$" nil t))
-      (unless (and (markerp faltoo-chat-prompt-heading-marker)
-                   (= (match-beginning 0) faltoo-chat-prompt-heading-marker))
-        (setq found (match-beginning 0))))
-    (if found
-        (goto-char found)
-      (user-error "No next user message"))))
+  (faltoo-chat--user-message 1))
 
 (defun faltoo-chat-load-more (arg)
   "Load more transcript turns. With prefix ARG, show exactly that many user turns."
