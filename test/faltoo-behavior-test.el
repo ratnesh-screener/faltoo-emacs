@@ -2728,7 +2728,7 @@ removed")
      (activate-mark)
 
      ;; When comment range is built.
-     (let ((range (faltoo-comments--range)))
+     (let ((range (faltoo-current-line-range)))
 
        ;; Then the comment snippet contains complete lines 2-3.
        (should (equal (nth 2 range) 2))
@@ -3249,14 +3249,9 @@ removed")
 
 (ert-deftest faltoo-request-review-formats-transcript-comments-as-response-comments ()
   "Scenario: Transcript comments read as direct response comments, not source reviews."
-  (let ((prompt (faltoo-request--review-prompt
-                 '(((filename . "Faltoo transcript")
-                    (line_number_start . 2291)
-                    (line_number_end . 2295)
-                    (file_line_number_start . 2291)
-                    (file_line_number_end . 2295)
-                    (code . "assistant text")
-                    (comment . "follow up"))))))
+  (let ((prompt (faltoo-comments--prompt
+                 (list (make-faltoo-comment :file "Faltoo transcript" :start 2291 :end 2295
+                                            :code "assistant text" :text "follow up")))))
     ;; Given a pending comment targets transcript text.
 
     ;; Then the prompt keeps only the response excerpt and comment.
@@ -3266,6 +3261,18 @@ removed")
     (should-not (string-match-p "Faltoo transcript" prompt))
     (should-not (string-match-p "### Line" prompt))
     (should-not (string-match-p "Code:" prompt))))
+
+(ert-deftest faltoo-review-prompt-groups-files-in-the-order-first-commented ()
+  "Scenario: A file's comments stay together, files ordered by their first comment."
+  (let ((prompt (faltoo-comments--prompt
+                 (list (make-faltoo-comment :file "a.py" :start 3 :end 3 :code "x" :text "first")
+                       (make-faltoo-comment :file "b.py" :start 0 :end 0 :code "" :text "second")
+                       (make-faltoo-comment :file "a.py" :start 9 :end 9 :code "z" :text "third")))))
+    (should (string-match-p
+             (concat "\\`# Comments in code review\n\n## File name `a.py`\n\n### Line `3-3`"
+                     "[^#]*first\n\n### Line `9-9`[^#]*third\n\n---\n\n"
+                     "## File name `b.py`\n\n### File comment\n\nComment:\nsecond\\'")
+             prompt))))
 
 (ert-deftest faltoo-generic-chat-comments-use-generic-workspace-queue ()
   "Scenario: Generic chat comments remain attached to the generic chat workspace."
@@ -3336,15 +3343,13 @@ removed")
 
           ;; When comments are submitted from workspace B.
           (let ((default-directory root-b))
-            (cl-letf (((symbol-function 'faltoo-request-review)
-                       (lambda (comments on-submitted &optional _on-done _workspace)
-                         (setq submitted comments)
-                         (funcall on-submitted))))
+            (cl-letf (((symbol-function 'faltoo-request-message)
+                       (lambda (text &rest _args) (setq submitted text))))
               (faltoo-submit-review-comments)))
 
           ;; Then only workspace B comments are sent and workspace A remains pending.
-          (should (equal (mapcar (lambda (comment) (alist-get 'filename comment)) submitted)
-                         '("b.py")))
+          (should (string-match-p "## File name `b.py`" submitted))
+          (should-not (string-match-p "a.py" submitted))
           (should (= (faltoo-comments-count root-a) 1))
           (should-not (faltoo-comments--list root-b)))
       (delete-directory root-a t)
@@ -3361,14 +3366,13 @@ removed")
     (faltoo-comments--set (list third second first))
 
     ;; When comments are submitted.
-    (cl-letf (((symbol-function 'faltoo-request-review)
-               (lambda (comments _on-submitted &optional _on-done _workspace)
-                 (setq submitted comments))))
+    (cl-letf (((symbol-function 'faltoo-request-message)
+               (lambda (text &rest _args) (setq submitted text))))
       (faltoo-submit-review-comments))
 
-    ;; Then the payload uses insertion order, not newest-first storage order.
-    (should (equal (mapcar (lambda (comment) (alist-get 'line_number_start comment)) submitted)
-                   '(3 7 1)))))
+    ;; Then the prompt uses insertion order, not newest-first storage order.
+    (should (string-match-p "Line `3-3`.*Line `7-7`.*Line `1-1`"
+                            (replace-regexp-in-string "\n" " " submitted)))))
 
 (ert-deftest faltoo-request-review-records-review-prompt-in-transcript ()
   "Scenario: Review submissions write the user review prompt to the transcript."
@@ -3384,15 +3388,10 @@ removed")
                ((symbol-function 'ding) (lambda (&rest _args) nil)))
 
        ;; When review comments are submitted.
-       (faltoo-request-review
-        '(((filename . "sample.py")
-           (line_number_start . 2)
-           (line_number_end . 3)
-           (file_line_number_start . 20)
-           (file_line_number_end . 21)
-           (code . "changed code")
-           (comment . "please fix this")))
-        (lambda () nil)))
+       (faltoo-comments--set
+        (list (make-faltoo-comment :file "sample.py" :path "sample.py" :start 20 :end 21
+                                   :code "changed code" :text "please fix this")))
+       (faltoo-submit-review-comments))
 
      ;; Then the transcript shows the same user prompt sent to FaltooBot.
      (with-current-buffer (faltoo-test--chat-buffer-name)
@@ -4451,9 +4450,8 @@ hello
             (should (overlayp overlay))
 
             ;; When the bridge accepts the submitted comment batch.
-            (cl-letf (((symbol-function 'faltoo-request-review)
-                       (lambda (_comments on-submitted &optional _on-done _workspace)
-                         (funcall on-submitted))))
+            (cl-letf (((symbol-function 'faltoo-request-message)
+                       (lambda (&rest _args) nil)))
               (faltoo-submit-review-comments))
 
             ;; Then the submitted marker disappears from the transcript.
@@ -4539,40 +4537,13 @@ hello
          (should (overlayp overlay))
 
          ;; When the bridge accepts the submitted comment batch.
-         (cl-letf (((symbol-function 'faltoo-request-review)
-                    (lambda (_comments on-submitted &optional _on-done _workspace)
-                      (funcall on-submitted))))
+         (cl-letf (((symbol-function 'faltoo-request-message)
+                    (lambda (&rest _args) nil)))
            (faltoo-submit-review-comments))
 
          ;; Then the submitted marker disappears from the source buffer.
          (should-not (faltoo-comments--list))
          (should-not (overlay-buffer overlay)))))))
-
-(ert-deftest faltoo-submit-review-comments-sends-json-object-payload ()
-  "Scenario: Review submission serializes a bridge-safe JSON payload."
-  (let ((faltoo-comments (make-hash-table :test #'equal))
-        captured-payload)
-    ;; Given one pending review comment and a mocked request submitter.
-    (faltoo-comments--set
-     (list (make-faltoo-comment :file "faltoo.el"
-                                :path "/repo/faltoo.el"
-                                :start 1
-                                :end 1
-                                :code "code"
-                                :text "review note")))
-    (cl-letf (((symbol-function 'faltoo-request-review)
-               (lambda (comments _on-submitted &optional _on-done _workspace)
-                 (setq captured-payload
-                       (list (cons 'workspace "/repo")
-                             (cons 'comments (vconcat comments))))
-                 (json-serialize captured-payload))))
-
-      ;; When submitting pending review comments.
-      (faltoo-submit-review-comments))
-
-    ;; Then comments are encoded as a JSON array of objects.
-    (should (equal (alist-get 'filename (aref (alist-get 'comments captured-payload) 0))
-                   "faltoo.el"))))
 
 (ert-deftest faltoo-review-from-transcript-opens-in-another-window ()
   "Scenario: Starting review from a transcript keeps the transcript visible."
@@ -5287,10 +5258,9 @@ old three
               (goto-char (point-max))
               (insert "coordinate note")
               (faltoo-comment-save))))
-         (let* ((comment (car (faltoo-comments--list root)))
-                (payload (car (faltoo-comments--payload (list comment)))))
-           (should (= (alist-get 'line_number_start payload) 2))
-           (should (= (alist-get 'file_line_number_start payload) 1))))))))
+         ;; Then the prompt names the source line, not the generated row.
+         (should (string-match-p "### Line `1-1`"
+                                 (faltoo-comments--prompt (faltoo-comments--list root)))))))))
 
 (ert-deftest faltoo-review-comment-can-be-deleted-from-its-generated-row ()
   "Scenario: Comment deletion works at the highlighted generated review row."

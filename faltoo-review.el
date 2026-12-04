@@ -179,13 +179,7 @@ Unchanged files open as review buffers too and join the review set."
         (add-to-list 'faltoo-review-files (file-truename file) t)
         (with-current-buffer buffer
           (save-excursion
-            (goto-char (point-min))
-            ;; Deleted rows carry the line number of the worktree row below them.
-            (while (not (or (eobp)
-                            (and (eql (get-text-property (point) 'faltoo-review-file-line) line)
-                                 (not (eq (get-text-property (point) 'faltoo-review-line-type)
-                                          'delete)))))
-              (forward-line 1))
+            (goto-char (or (faltoo-comments--review-line-position line) (point-max)))
             (move-to-column column)
             (xref-make (xref-item-summary xref) (xref-make-buffer-location buffer (point)))))))))
 

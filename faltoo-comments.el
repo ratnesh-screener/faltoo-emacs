@@ -71,9 +71,6 @@
 (defun faltoo-comments-count (&optional workspace)
   (length (faltoo-comments--list workspace)))
 
-(defun faltoo-comments--range ()
-  (faltoo-current-line-range))
-
 (defun faltoo-comments--existing (path start end &optional workspace display-start display-end display-type)
   (cl-find-if
    (lambda (comment)
@@ -94,7 +91,8 @@
       (find-buffer-visiting (faltoo-comment-path comment))))
 
 (defun faltoo-comments--review-line-position (line &optional display-line)
-  "Return the generated review position for source LINE."
+  "Return the generated review position for source LINE.
+Prefer its worktree row: deleted rows above it carry the same line number."
   (or (and (eq line (bound-and-true-p faltoo-review-eof-line))
            (point-max))
       (and display-line
@@ -167,7 +165,7 @@
          (file (if chat "Faltoo transcript" (faltoo-relative-file path)))
          (range (if file-level
                     (list (point-min) (point-min) 0 0 "")
-                  (faltoo-comments--range)))
+                  (faltoo-current-line-range)))
          (start (nth 2 range))
          (end (nth 3 range))
          (code (nth 4 range))
@@ -232,18 +230,36 @@
     (faltoo-popup-close)
     (message "Faltoo: %d pending comment(s)" (faltoo-comments-count workspace))))
 
-(defun faltoo-comments--payload (comments)
-  (mapcar (lambda (comment)
-            (list (cons 'filename (faltoo-comment-file comment))
-                  (cons 'line_number_start (or (faltoo-comment-display-start comment)
-                                               (faltoo-comment-start comment)))
-                  (cons 'line_number_end (or (faltoo-comment-display-end comment)
-                                             (faltoo-comment-end comment)))
-                  (cons 'file_line_number_start (faltoo-comment-start comment))
-                  (cons 'file_line_number_end (faltoo-comment-end comment))
-                  (cons 'code (faltoo-comment-code comment))
-                  (cons 'comment (faltoo-comment-text comment))))
-          comments))
+(defun faltoo-comments--prompt-entry (comment)
+  "Return COMMENT as a section of the review prompt."
+  (concat
+   (cond
+    ((equal (faltoo-comment-file comment) "Faltoo transcript")
+     (format "Your response:\n\n```\n%s\n```\n\n" (faltoo-comment-code comment)))
+    ((= (faltoo-comment-start comment) 0) "### File comment\n\n")
+    (t (format "### Line `%d-%d`\n\nCode:\n\n```\n%s\n```\n\n"
+               (faltoo-comment-start comment) (faltoo-comment-end comment)
+               (faltoo-comment-code comment))))
+   "Comment:\n" (faltoo-comment-text comment) "\n\n"))
+
+(defun faltoo-comments--prompt (comments)
+  "Return the review prompt for COMMENTS, grouped by file in their order."
+  (string-trim
+   (if (seq-every-p (lambda (comment) (equal (faltoo-comment-file comment) "Faltoo transcript"))
+                    comments)
+       ;; Comments on answers read as replies to them, not as a code review.
+       (mapconcat #'faltoo-comments--prompt-entry comments "---\n\n")
+     (concat "# Comments in code review\n\n"
+             (mapconcat (lambda (file)
+                          (concat (format "## File name `%s`\n\n" file)
+                                  (mapconcat #'faltoo-comments--prompt-entry
+                                             (seq-filter (lambda (comment)
+                                                           (equal (faltoo-comment-file comment) file))
+                                                         comments)
+                                             "")))
+                        ;; Files in the order their first comment was written.
+                        (seq-uniq (mapcar #'faltoo-comment-file comments))
+                        "---\n\n")))))
 
 (defun faltoo-comments--display-range (comment)
   (let ((start (faltoo-comment-start comment))
@@ -347,17 +363,14 @@
 (defun faltoo-submit-review-comments ()
   "Submit pending review comments to FaltooBot."
   (interactive)
-  (unless (faltoo-comments--list)
-    (user-error "No pending Faltoo comments"))
   (let* ((workspace (faltoo-comments--workspace))
-         (submitted (reverse (faltoo-comments--list workspace))))
-    (faltoo-request-review
-     (faltoo-comments--payload submitted)
-     (lambda ()
-       (faltoo-comments--delete-overlays submitted)
-       (faltoo-comments--set (cl-set-difference (faltoo-comments--list workspace) submitted) workspace)
-       (faltoo-comments-refresh workspace))
-     nil workspace)))
+         ;; Stored newest first; the prompt keeps the order they were written.
+         (submitted (reverse (or (faltoo-comments--list workspace)
+                                 (user-error "No pending Faltoo comments")))))
+    (faltoo-comments--delete-overlays submitted)
+    (faltoo-comments--set nil workspace)
+    (faltoo-comments-refresh workspace)
+    (faltoo-request-message (faltoo-comments--prompt submitted) nil nil nil workspace)))
 
 (defun faltoo-next-comment ()
   "Jump to next pending comment in current buffer."

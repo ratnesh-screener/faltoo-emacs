@@ -124,77 +124,6 @@ START is called with the event and completion callbacks."
       (when (faltoo-workspace-submitting-p workspace)
         (puthash workspace process faltoo-request-processes)))))
 
-(defun faltoo-request--group-review-comments (comments)
-  "Group review COMMENTS by filename while preserving submission order."
-  (let (groups)
-    (dolist (comment comments)
-      (let* ((filename (alist-get 'filename comment))
-             (group (assoc filename groups)))
-        (if group
-            (setcdr group (append (cdr group) (list comment)))
-          (setq groups (append groups (list (cons filename (list comment))))))))
-    groups))
-
-(defun faltoo-request--transcript-review-prompt (comments)
-  "Return the user prompt for transcript COMMENTS."
-  (string-trim
-   (string-join
-    (mapcar (lambda (comment)
-              (string-join
-               (list "Your response:"
-                     ""
-                     "```"
-                     (alist-get 'code comment)
-                     "```"
-                     ""
-                     "Comment:"
-                     (alist-get 'comment comment))
-               "\n"))
-            comments)
-    "\n\n---\n\n")))
-
-(defun faltoo-request--review-prompt (comments)
-  "Return the user prompt FaltooBot receives for review COMMENTS."
-  (if (seq-every-p (lambda (comment)
-                    (string= (alist-get 'filename comment) "Faltoo transcript"))
-                  comments)
-      (faltoo-request--transcript-review-prompt comments)
-    (let ((groups (faltoo-request--group-review-comments comments))
-          (lines '("# Comments in code review" "")))
-      (dolist (group groups)
-        (let ((filename (car group)))
-          (setq lines (append lines (list (format "## File name `%s`" filename) "")))
-          (dolist (comment (cdr group))
-            (let* ((start (or (alist-get 'file_line_number_start comment)
-                              (alist-get 'line_number_start comment)))
-                   (end (or (alist-get 'file_line_number_end comment)
-                            (alist-get 'line_number_end comment))))
-              (cond
-               ((string= filename "Faltoo transcript")
-                (setq lines (append lines
-                                    (list "Your response:"
-                                          ""
-                                          "```"
-                                          (alist-get 'code comment)
-                                          "```"
-                                          ""))))
-               ((and (= start 0) (= end 0))
-                (setq lines (append lines '("### File comment" ""))))
-               (t
-                (setq lines (append lines
-                                    (list (format "### Line `%s-%s`" start end)
-                                          ""
-                                          "Code:"
-                                          ""
-                                          "```"
-                                          (alist-get 'code comment)
-                                          "```"
-                                          "")))))
-              (setq lines (append lines (list "Comment:" (alist-get 'comment comment) ""))))))
-        (unless (eq group (car (last groups)))
-          (setq lines (append lines '("---" "")))))
-      (string-trim (string-join lines "\n")))))
-
 (defun faltoo-request-consume-queue (workspace)
   "Start WORKSPACE's next queued message when it is idle."
   (unless (or (faltoo-workspace-submitting-p workspace)
@@ -293,13 +222,6 @@ without a prompt echo was started by Claude and follows its notification."
     (when skip-transcript-user
       (faltoo-chat-clear-user-prompt workspace))
     (faltoo-queue-add text workspace popup-buffer on-done)
-    (faltoo-request-consume-queue workspace)))
-
-(defun faltoo-request-review (comments on-submitted &optional on-done workspace)
-  "Queue COMMENTS as review text for WORKSPACE."
-  (let ((workspace (or workspace (faltoo-active-workspace))))
-    (faltoo-queue-add (faltoo-request--review-prompt comments) workspace nil on-done)
-    (funcall on-submitted)
     (faltoo-request-consume-queue workspace)))
 
 (provide 'faltoo-request)
