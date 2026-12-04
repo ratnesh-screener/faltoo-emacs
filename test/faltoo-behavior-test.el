@@ -284,8 +284,7 @@
   "Scenario: Mode-line answering status follows the current repo session."
   (faltoo-test--with-two-temp-git-files
    (lambda (file-a root-a file-b _root-b)
-     (let ((faltoo-submitting nil)
-           (faltoo-submitting-workspaces (make-hash-table :test #'equal)))
+     (let ((faltoo-submitting-workspaces (make-hash-table :test #'equal)))
        ;; Given repo A has a running request and repo B does not.
        (faltoo-set-workspace-submitting (file-truename root-a) t)
 
@@ -300,8 +299,7 @@
   (faltoo-test--with-temp-git-file
    '("one")
    (lambda (file-a root-a)
-     (let ((faltoo-submitting nil)
-           (faltoo-submitting-workspaces (make-hash-table :test #'equal))
+     (let ((faltoo-submitting-workspaces (make-hash-table :test #'equal))
            (faltoo-faltoobot-command "faltoobot")
            (faltoo-local-faltoobot-command "/tmp/local-faltoochat")
            (faltoo-faltoobot-workspace-commands (make-hash-table :test #'equal))
@@ -329,8 +327,7 @@
                     (lambda (_args payload _on-event on-done)
                       (setq captured-payload payload)
                       (funcall on-done t))))
-           (let ((faltoo-submitting nil))
-             (faltoo-request-message "hello from repo b"))))
+           (faltoo-request-message "hello from repo b")))
 
        ;; Then FaltooBot receives the second repo as workspace.
        (should (equal (alist-get 'workspace captured-payload)
@@ -356,8 +353,7 @@
          ;; When the request completes.
          (faltoo-request-message "time this"))
 
-       ;; Then status stays compact and transcript shows the elapsed time footer.
-       (should (equal faltoo-status "Faltoo complete"))
+       ;; Then the transcript shows the elapsed time footer.
        (with-current-buffer (faltoo-test--chat-buffer-name)
          (should (string-match-p "timed answer\n\n> Assistant took: 20.0s\n\n---\n# User" (buffer-string))))))))
 
@@ -2828,10 +2824,9 @@ removed")
   "Scenario: Ask responses stream near code and into transcript history."
   (faltoo-test--with-temp-git-file
    '("one")
-   (lambda (_file _root)
+   (lambda (_file root)
      ;; Given a mocked bridge stream that emits status, answer, and done events.
-     (setq faltoo-review-files nil
-           faltoo-last-assistant-message "")
+     (setq faltoo-review-files nil)
      (faltoo-test--kill-chat-buffer)
      (let ((popup (get-buffer-create "*Faltoo Test Popup*")))
        (with-current-buffer popup (erase-buffer))
@@ -2849,12 +2844,10 @@ removed")
          (faltoo-request-message "question" popup))
 
        ;; Then latest response, popup, and transcript all receive the answer.
-       (should (equal faltoo-last-assistant-message "hello from assistant"))
+       (should (equal (gethash (file-truename root) faltoo-last-assistant-messages) "hello from assistant"))
        (with-current-buffer popup
          (should (string-match-p "> Submitted message\n\nhello from assistant" (buffer-string)))
-         (goto-char (point-min))
-         (search-forward "hello from assistant")
-         (should-not (eq (get-text-property (match-beginning 0) 'face) 'faltoo-popup-assistant-face)))
+)
        (with-current-buffer (faltoo-test--chat-buffer-name)
          (should (string-match-p "hello from assistant" (buffer-string))))
        (kill-buffer popup)))))
@@ -3072,8 +3065,8 @@ removed")
        ;; When compacting an idle workspace.
        (faltoo-session-compact)
 
-       ;; Then it is a request with the focus shown and sent as a compaction.
-       (should (equal (funcall sent) '(("compact" "keep the bridge"))))
+       ;; Then it is a request with the focus shown and sent as a slash command.
+       (should (equal (funcall sent) '("/compact keep the bridge")))
        (should (faltoo-workspace-submitting-p workspace))
        (with-current-buffer (faltoo-test--chat-buffer-name)
          (should (string-match-p "# User\n\n/compact keep the bridge\n\n---\n# Assistant · answering"
@@ -3240,7 +3233,6 @@ removed")
          (faltoo-generic-chat-workspace-cache nil)
          (faltoo-comments (make-hash-table :test #'equal))
          (faltoo-submitting-workspaces (make-hash-table :test #'equal))
-         (faltoo-submitting nil)
          submitted-workspace)
     (unwind-protect
         (progn
@@ -3373,8 +3365,7 @@ removed")
   "Scenario: Running one repo session does not block prompts in another repo."
   (faltoo-test--with-two-temp-git-files
    (lambda (file-a root-a file-b root-b)
-     (let ((faltoo-submitting nil)
-           (faltoo-submitting-workspaces (make-hash-table :test #'equal))
+     (let ((faltoo-submitting-workspaces (make-hash-table :test #'equal))
            (started-workspaces nil))
        ;; Given bridge streams stay running until the test ends.
        (cl-letf (((symbol-function 'faltoo-bridge-stream)
@@ -3396,8 +3387,7 @@ removed")
   (faltoo-test--with-temp-git-file
    '("one")
    (lambda (_file root)
-     (let ((faltoo-submitting nil)
-           (faltoo-submitting-workspaces (make-hash-table :test #'equal))
+     (let ((faltoo-submitting-workspaces (make-hash-table :test #'equal))
            (faltoo-request-processes (make-hash-table :test #'equal))
            (faltoo-request-cancelled (make-hash-table :test #'equal))
            (faltoo-queue-paused-workspaces (make-hash-table :test #'equal))
@@ -3428,7 +3418,6 @@ removed")
          (should-not (gethash (file-truename root) faltoo-request-processes))
          (should (faltoo-queue-paused-p (file-truename root)))
          (should (= (faltoo-queue-count root) 1))
-         (should (equal faltoo-status "Faltoo cancelled"))
          (with-current-buffer (faltoo-queue-buffer root)
            (erase-buffer))
          (kill-buffer (faltoo-queue-buffer-name-for root)))))))
@@ -3437,8 +3426,7 @@ removed")
   "Scenario: Completing one repo stream leaves other repo streams running."
   (faltoo-test--with-two-temp-git-files
    (lambda (file-a root-a file-b root-b)
-     (let ((faltoo-submitting nil)
-           (faltoo-submitting-workspaces (make-hash-table :test #'equal))
+     (let ((faltoo-submitting-workspaces (make-hash-table :test #'equal))
            done-a done-b)
        ;; Given two repo requests are running.
        (cl-letf (((symbol-function 'faltoo-bridge-stream)
@@ -3480,7 +3468,6 @@ removed")
          (faltoo-request-message "question" popup))
 
        ;; Then the error is visible near code and in the transcript.
-       (should (equal faltoo-status "Faltoo failed"))
        (with-current-buffer popup
          (should (string-match-p "> Error: OpenAI websocket closed" (buffer-string))))
        (with-current-buffer (faltoo-test--chat-buffer-name)
@@ -5317,8 +5304,7 @@ old three
 (ert-deftest faltoo-quit-guard-detects-pending-review-comments ()
   "Scenario: Quit guard treats pending comments as unsaved work."
   ;; Given a pending review comment.
-  (let ((faltoo-submitting nil)
-        (faltoo-submitting-workspaces (make-hash-table :test #'equal))
+  (let ((faltoo-submitting-workspaces (make-hash-table :test #'equal))
         (faltoo-comments (make-hash-table :test #'equal)))
     (faltoo-comments--set (list (make-faltoo-comment :file "x" :path "x" :start 1 :end 1 :text "note")))
 

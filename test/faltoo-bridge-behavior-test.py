@@ -180,14 +180,13 @@ class FaltooBridgeBehaviorTest(unittest.IsolatedAsyncioTestCase):
         # When the daemon handles an append-message request.
         out = io.StringIO()
         with redirect_stdout(out):
-            result = await bridge.daemon_handle_request(
+            await bridge.daemon_handle_request(
                 Path("/tmp/project"),
                 {"id": "req-1", "command": "append-message", "payload": {"text": "Hi"}},
             )
 
-        # Then every emitted event belongs to that request and the daemon stays alive.
+        # Then every emitted event belongs to that request.
         events = [json.loads(line) for line in out.getvalue().splitlines()]
-        self.assertEqual(result, 0)
         self.assertEqual(captured_questions, ["Hi"])
         self.assertTrue(all(event["id"] == "req-1" for event in events))
         self.assertEqual(events[-1], {"id": "req-1", "type": "complete", "ok": True})
@@ -1075,26 +1074,6 @@ class ClaudeBridgeBehaviorTest(unittest.TestCase):
                 )
                 self.assertIsNone(turns.command)
                 self.assertTrue(turns.idle())
-
-    def test_daemon_sends_compact_with_its_optional_focus(self):
-        """Scenario: /compact reaches Claude as its own command, focus included when given."""
-        bridge = load_claude_bridge()
-        emitted, written = [], []
-        bridge._emit_payload = emitted.append
-
-        async def compact(focus):
-            daemon = bridge.ClaudeDaemon(Path("/repo"), "claude", 60)
-            daemon.child = types.SimpleNamespace(
-                stdin=types.SimpleNamespace(write=lambda data: written.append(json.loads(data)["message"]["content"]))
-            )
-            await daemon.request({"command": "compact", "payload": {"text": focus}})
-            daemon.idle_timer.cancel()
-            return daemon.turns.command
-
-        self.assertEqual(asyncio.run(compact("keep the bridge")), "/compact keep the bridge")
-        self.assertEqual(asyncio.run(compact("")), "/compact")
-        self.assertEqual(written, ["/compact keep the bridge", "/compact"])
-        self.assertEqual(emitted, [{"type": "submitted"}, {"type": "submitted"}])
 
     def test_model_and_effort_switch_live_and_survive_a_restart(self):
         """Scenario: /model and /effort go to the running Claude and its next restart."""

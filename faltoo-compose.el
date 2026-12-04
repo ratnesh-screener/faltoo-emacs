@@ -172,8 +172,7 @@ empty text is refused unless ALLOW-EMPTY."
     (faltoo-popup-read
      "Compact the conversation (optional focus)" workspace
      (lambda (focus)
-       (faltoo-request-claude-submit
-        workspace (list :text (string-trim (concat "/compact " focus)) :send focus) "compact"))
+       (faltoo-request-claude-submit workspace (list :text (string-trim (concat "/compact " focus)))))
      t)))
 
 (defun faltoo-session--claude-models (workspace)

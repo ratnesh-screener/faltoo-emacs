@@ -10,13 +10,10 @@
 (defvar faltoo-workspace nil
   "Last Faltoo workspace seen by this Emacs session.
 The active workspace is always recomputed from `default-directory'.")
-(defvar faltoo-status "idle")
-(defvar faltoo-submitting nil)
 (defvar faltoo-submitting-workspaces (make-hash-table :test #'equal))
 (defvar faltoo-review-files nil)
 (defvar faltoo-review-workspace nil)
 (defvar faltoo-current-review-index 0)
-(defvar faltoo-last-assistant-message "")
 (defvar faltoo-last-assistant-messages (make-hash-table :test #'equal))
 (defvar faltoo-last-rate-limits (make-hash-table :test #'equal))
 (defvar faltoo-after-reload-workspace-buffers-hook nil
@@ -44,14 +41,15 @@ The active workspace is always recomputed from `default-directory'.")
 
 (defun faltoo-any-submitting-p ()
   "Return non-nil when any Faltoo workspace has a running request."
-  (or faltoo-submitting (> (hash-table-count faltoo-submitting-workspaces) 0)))
+  (> (hash-table-count faltoo-submitting-workspaces) 0))
 
 (defun faltoo-set-workspace-submitting (workspace running)
   "Mark WORKSPACE as RUNNING or idle."
   (if running
       (puthash workspace t faltoo-submitting-workspaces)
     (remhash workspace faltoo-submitting-workspaces))
-  (setq faltoo-submitting (> (hash-table-count faltoo-submitting-workspaces) 0)))
+  ;; The mode line shows which workspaces are answering.
+  (force-mode-line-update t))
 
 (defun faltoo-reset-workspace ()
   "Use the workspace for `default-directory'."
@@ -118,11 +116,6 @@ The result is (BEG END START-LINE END-LINE CODE)."
     (if (string-match "\\`\\(.+?\\)\\(?:-ts\\)?-mode\\'" name)
         (match-string 1 name)
       "text")))
-
-(defun faltoo-set-status (status)
-  "Set Faltoo STATUS and refresh UI."
-  (setq faltoo-status status)
-  (force-mode-line-update t))
 
 (defun faltoo-status--label (workspace)
   "Return the mode-line label for WORKSPACE."

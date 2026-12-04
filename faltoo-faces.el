@@ -8,10 +8,6 @@
   '((t :inherit fixed-pitch))
   "Face for Faltoo popup code context.")
 
-(defface faltoo-popup-assistant-face
-  '((t :inherit faltoo-chat-assistant-face))
-  "Face for assistant response text.")
-
 (defface faltoo-review-comment-face
   '((t :extend t :background "#3a2f00"))
   "Face for pending Faltoo review comment lines.")

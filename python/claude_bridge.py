@@ -380,8 +380,8 @@ class ClaudeDaemon:
     def _write(self, payload: dict[str, Any]) -> None:
         self.child.stdin.write((json.dumps(payload, ensure_ascii=False) + "\n").encode())
 
-    async def request(self, request: dict[str, Any]) -> bool:
-        """Handle one Emacs request; return True when the daemon should exit."""
+    async def request(self, request: dict[str, Any]) -> None:
+        """Handle one Emacs request."""
         request_id = str(request.get("id") or "")
         command = str(request.get("command") or "")
         payload = request.get("payload") if isinstance(request.get("payload"), dict) else {}
@@ -397,12 +397,6 @@ class ClaudeDaemon:
             # Claude does not echo slash commands it runs, so remember the text to echo it.
             self.turns.command = text if text.startswith("/") else None
             self._write({"type": "user", "message": {"role": "user", "content": text}})
-            _emit_payload({"type": "submitted"})
-        elif command == "compact":
-            self.turns.command = f"/compact {str(payload['text']).strip()}".strip()
-            if not self.child:
-                await self._start_child()
-            self._write({"type": "user", "message": {"role": "user", "content": self.turns.command}})
             _emit_payload({"type": "submitted"})
         elif command == "steer":
             # Written now, not queued: Claude takes it at its next step.
@@ -443,17 +437,10 @@ class ClaudeDaemon:
             else:
                 emit("error", str(response.get("error")))
             _emit_payload({"id": request_id, "type": "complete", "ok": ok})
-        elif command == "ping":
-            emit("status", "pong")
-            _emit_payload({"id": request_id, "type": "complete", "ok": True})
-        elif command == "shutdown":
-            _emit_payload({"id": request_id, "type": "complete", "ok": True})
-            return True
         else:
             emit("error", f"Unknown daemon command: {command}")
             _emit_payload({"id": request_id, "type": "complete", "ok": False})
         self.schedule_idle_stop()
-        return False
 
 
 async def daemon(workspace: Path, claude: str, idle_seconds: float, context_warnings: list[int]) -> int:
@@ -464,8 +451,8 @@ async def daemon(workspace: Path, claude: str, idle_seconds: float, context_warn
     bridge.schedule_idle_stop()
     try:
         while line := await stdin.readline():
-            if line.strip() and await bridge.request(json.loads(line)):
-                break
+            if line.strip():
+                await bridge.request(json.loads(line))
     except asyncio.CancelledError:
         pass  # Idle expiry.
     finally:

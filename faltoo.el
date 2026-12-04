@@ -79,11 +79,6 @@
   :lighter ""
   :keymap `((,(kbd "C-c f") . ,faltoo-command-map)))
 
-(defun faltoo-open-messages-json ()
-  "Open the raw Faltoo messages JSON file."
-  (interactive)
-  (find-file (faltoo-bridge-messages-path)))
-
 (faltoo-mode 1)
 
 (provide 'faltoo)

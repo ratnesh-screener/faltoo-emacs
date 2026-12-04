@@ -13,11 +13,6 @@
   file path start end code text overlay source-buffer display-start display-end display-type)
 
 (defvar faltoo-comments (make-hash-table :test #'equal))
-(when (listp faltoo-comments)
-  (let ((comments faltoo-comments))
-    (setq faltoo-comments (make-hash-table :test #'equal))
-    (when comments
-      (puthash (faltoo-workspace) comments faltoo-comments))))
 (defvar faltoo-comments-buffer-name "*Faltoo Comments*")
 
 (defvar-local faltoo-comment-target nil)

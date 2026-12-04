@@ -12,7 +12,6 @@
 (defvar faltoo-popup-buffer "*Faltoo Popup*")
 
 (defvar-local faltoo-popup-return-window nil)
-(defvar-local faltoo-popup-stream-answer-started nil)
 (defvar-local faltoo-popup-stream-needs-answer-separator nil)
 
 (defun faltoo-ui-enable-pretty-markdown ()
@@ -133,16 +132,14 @@ When PRESERVE-READER-POSITION is non-nil, keep existing window scroll and point.
 (defun faltoo-popup-start-stream (buffer)
   "Reset popup stream state in BUFFER."
   (with-current-buffer buffer
-    (setq faltoo-popup-stream-answer-started nil
-          faltoo-popup-stream-needs-answer-separator nil)))
+    (setq faltoo-popup-stream-needs-answer-separator nil)))
 
 (defun faltoo-popup-append-stream (buffer text)
   "Append assistant answer TEXT to popup BUFFER."
   (let (prefix)
     (with-current-buffer buffer
       (setq prefix (if faltoo-popup-stream-needs-answer-separator "\n" ""))
-      (setq faltoo-popup-stream-answer-started t
-            faltoo-popup-stream-needs-answer-separator nil))
+      (setq faltoo-popup-stream-needs-answer-separator nil))
     (faltoo-popup-append buffer (concat prefix text) t)))
 
 (defun faltoo-popup-append-stream-block (buffer text &optional face)

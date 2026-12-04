@@ -374,7 +374,7 @@ async def append_message(workspace: Path, text: str, emit=None) -> int:
     return 0
 
 
-async def daemon_handle_request(workspace: Path, request: dict[str, Any]) -> int:
+async def daemon_handle_request(workspace: Path, request: dict[str, Any]) -> None:
     request_id = str(request.get("id") or "")
     command = str(request.get("command") or "")
     payload = request.get("payload") if isinstance(request.get("payload"), dict) else {}
@@ -392,20 +392,14 @@ async def daemon_handle_request(workspace: Path, request: dict[str, Any]) -> int
     try:
         if command == "append-message":
             await append_message(workspace, str(payload.get("text") or ""), emit)
-        elif command == "ping":
-            emit(True, "status", "pong")
-        elif command == "shutdown":
-            _emit_complete(request_id, True)
-            return 1
         else:
             emit(True, "error", f"Unknown daemon command: {command}")
             _emit_complete(request_id, False)
-            return 0
+            return
         _emit_complete(request_id, True)
     except Exception:
         emit(True, "error", traceback.format_exc())
         _emit_complete(request_id, False)
-    return 0
 
 
 def _drain_notifications(workspace: Path) -> None:
@@ -447,8 +441,7 @@ async def daemon(workspace: Path) -> int:
     poller = asyncio.create_task(_poll_notifications(workspace))
     try:
         async for line in _stdin_lines():
-            if await daemon_handle_request(workspace, json.loads(line)):
-                return 0
+            await daemon_handle_request(workspace, json.loads(line))
     finally:
         poller.cancel()
         try:
