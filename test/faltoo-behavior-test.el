@@ -2436,6 +2436,33 @@ Hook notes"))))))
     ;; Then only the current prompt is submitted, not transcript history.
     (should (equal captured-text "please continue"))))
 
+(ert-deftest faltoo-popup-and-transcript-stream-the-same-layout ()
+  "Scenario: Answers and quoted blocks lay out alike in popups and the transcript."
+  (let ((expected (concat "Looking.\n\n> Bash: ls\n> Read: a.py\n\nDone.\n\n"
+                          "> Error: boom\n"))
+        (popup (get-buffer-create "*Faltoo Test Stream*")))
+    (unwind-protect
+        (progn
+          ;; Given a popup and a transcript whose streams just started.
+          (with-current-buffer popup (erase-buffer) (insert "## Assistant\n\n"))
+          (faltoo-popup-start-stream popup)
+          (faltoo-test--kill-chat-buffer)
+          (faltoo-chat-start-stream "Assistant · answering")
+          ;; When the same events stream into both.
+          (pcase-dolist (`(,block ,text) '((nil "Looking.") (t "Bash: ls") (t "Read: a.py")
+                                          (nil "Done.") (t "Error: boom")))
+            (if block
+                (progn (faltoo-popup-append-stream-block popup text 'faltoo-chat-tool-face)
+                       (faltoo-chat-append-stream-block text 'faltoo-chat-tool-face))
+              (faltoo-popup-append-stream popup text)
+              (faltoo-chat-append-stream text)))
+          ;; Then both show it identically after their heading.
+          (with-current-buffer popup
+            (should (equal (buffer-string) (concat "## Assistant\n\n" expected))))
+          (with-current-buffer (faltoo-test--chat-buffer-name)
+            (should (string-suffix-p (concat "· answering\n\n" expected) (buffer-string)))))
+      (kill-buffer popup))))
+
 (ert-deftest faltoo-chat-stream-highlights-assistant-heading-only ()
   "Scenario: Streaming assistant output keeps heading styling off the answer body."
   (faltoo-test--kill-chat-buffer)

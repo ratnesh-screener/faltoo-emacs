@@ -13,8 +13,6 @@
 (defvar-local faltoo-chat-prompt-marker nil)
 (defvar-local faltoo-chat-prompt-heading-marker nil)
 (defvar-local faltoo-chat-stream-heading-marker nil)
-(defvar-local faltoo-chat-stream-answer-started nil)
-(defvar-local faltoo-chat-stream-last-block nil)
 (defvar-local faltoo-chat-workspace nil)
 
 (defcustom faltoo-generic-chat-directory
@@ -83,22 +81,15 @@
       (setq-local list-buffers-directory workspace))
     buf))
 
-(defun faltoo-chat--highlight-block (start end face)
-  "Highlight START..END with FACE; `faltoo-chat--clear' removes it.
-Tagged, since comments put their own overlays in transcripts too."
-  (let ((overlay (make-overlay start end nil nil nil)))
-    (overlay-put overlay 'face face)
-    (overlay-put overlay 'priority 10)
-    (overlay-put overlay 'faltoo-chat t)))
-
 (defun faltoo-chat--highlight-heading (start face)
   "Highlight the heading line at START with FACE, through its newline."
-  (faltoo-chat--highlight-block
+  (faltoo-ui-highlight
    start (min (1+ (save-excursion (goto-char start) (line-end-position))) (point-max)) face))
 
 (defun faltoo-chat--clear ()
-  "Empty the transcript buffer and its highlights."
-  (remove-overlays (point-min) (point-max) 'faltoo-chat t)
+  "Empty the transcript buffer and its highlights.
+Only tagged highlights: comments put their own overlays in transcripts too."
+  (remove-overlays (point-min) (point-max) 'faltoo-highlight t)
   (erase-buffer))
 
 (defconst faltoo-chat--hook-feedback-separator "────────────────")
@@ -163,9 +154,9 @@ Tagged, since comments put their own overlays in transcripts too."
         (insert "\n"))
       (setq start (point))
       (insert "> " (mapconcat #'identity (split-string (string-trim-right text) "\n") "\n> ") "\n")
-      (faltoo-chat--highlight-block start (point) (if (string= role-key "hook-feedback")
-                                                      'faltoo-chat-hook-feedback-face
-                                                    'faltoo-chat-tool-face)))
+      (faltoo-ui-highlight start (point) (if (string= role-key "hook-feedback")
+                                             'faltoo-chat-hook-feedback-face
+                                           'faltoo-chat-tool-face)))
      ((and assistant-continuation (string= role-key "assistant"))
       (unless (looking-back "\n\n" nil)
         (unless (looking-back "\n" nil)
@@ -197,8 +188,6 @@ Tagged, since comments put their own overlays in transcripts too."
     (with-current-buffer buf
       (let ((inhibit-read-only t))
         (setq faltoo-chat-stream-heading-marker nil
-              faltoo-chat-stream-answer-started nil
-              faltoo-chat-stream-last-block nil
               faltoo-chat-prompt-heading-marker nil)
         (faltoo-chat--clear)
         (faltoo-chat--insert-messages messages)
@@ -424,46 +413,18 @@ ROLE defaults to a user turn; a tool ROLE quotes TEXT after the last answer."
         (faltoo-chat--insert-rule)
         (let ((start (point)))
           (setq faltoo-chat-stream-heading-marker (copy-marker start)
-                faltoo-chat-stream-answer-started nil
-                faltoo-chat-stream-last-block nil)
+                faltoo-ui-stream-after-block nil)
           (insert (format "# %s\n\n" title))
           (faltoo-chat--highlight-heading start 'faltoo-chat-assistant-face))))
     buf))
 
 (defun faltoo-chat-append-stream (text &optional workspace)
-  "Append assistant stream TEXT to transcript without moving the reader."
-  (let ((buf (faltoo-chat-buffer workspace))
-        (prefix ""))
-    (with-current-buffer buf
-      (when (or (not faltoo-chat-stream-answer-started)
-                faltoo-chat-stream-last-block)
-        (setq faltoo-chat-stream-answer-started t)
-        (save-excursion
-          (goto-char (point-max))
-          (unless (looking-back "\n\n" nil)
-            (setq prefix "\n"))))
-      (setq faltoo-chat-stream-last-block nil))
-    (faltoo-popup-append buf (concat prefix text) t)))
+  "Append assistant stream TEXT to the transcript without moving the reader."
+  (faltoo-popup-append-stream (faltoo-chat-buffer workspace) text))
 
 (defun faltoo-chat-append-stream-block (text &optional face workspace)
   "Append stream TEXT as a quoted transcript block, optionally with FACE."
-  (with-current-buffer (faltoo-chat-buffer workspace)
-    (let* ((inhibit-read-only t)
-           (end (point-max))
-           (prefix (cond
-                    (faltoo-chat-stream-last-block "")
-                    ((= end (point-min)) "")
-                    ((not (= (char-before end) ?\n)) "\n\n")
-                    ((and (> end (1+ (point-min)))
-                          (= (char-before (1- end)) ?\n))
-                     "")
-                    (t "\n")))
-           (start (+ end (length prefix)))
-           (body (concat "> " (mapconcat #'identity (split-string (string-trim-right text) "\n") "\n> "))))
-      (setq faltoo-chat-stream-last-block t)
-      (faltoo-popup-append (current-buffer) (concat prefix body "\n") t)
-      (when face
-        (faltoo-chat--highlight-block start (point-max) face)))))
+  (faltoo-popup-append-stream-block (faltoo-chat-buffer workspace) text face))
 
 (defun faltoo-chat--duration-label (elapsed-seconds)
   (format "%.1fs" elapsed-seconds))

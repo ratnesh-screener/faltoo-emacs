@@ -12,7 +12,8 @@
 (defvar faltoo-popup-buffer "*Faltoo Popup*")
 
 (defvar-local faltoo-popup-return-window nil)
-(defvar-local faltoo-popup-stream-needs-answer-separator nil)
+(defvar-local faltoo-ui-stream-after-block nil
+  "Non-nil when a stream's last output was a quoted block.")
 
 (defun faltoo-ui-enable-pretty-markdown ()
   "Use Markdown mode as a lightweight rendered view while keeping text editable."
@@ -129,41 +130,48 @@ When PRESERVE-READER-POSITION is non-nil, keep existing window scroll and point.
             (set-window-point window point)
             (set-window-start window start)))))))
 
+(defun faltoo-ui-highlight (start end face)
+  "Highlight START..END with FACE, tagged so its buffer can clear them."
+  (let ((overlay (make-overlay start end nil nil nil)))
+    (overlay-put overlay 'face face)
+    (overlay-put overlay 'priority 10)
+    (overlay-put overlay 'faltoo-highlight t)))
+
+;; Popups and transcripts stream answers the same way: answer text and
+;; quoted blocks (tools, status, errors), with a blank line between them.
+
 (defun faltoo-popup-start-stream (buffer)
-  "Reset popup stream state in BUFFER."
+  "Reset the stream state of BUFFER, whose text ends in a blank line."
   (with-current-buffer buffer
-    (setq faltoo-popup-stream-needs-answer-separator nil)))
+    (setq faltoo-ui-stream-after-block nil)))
 
 (defun faltoo-popup-append-stream (buffer text)
-  "Append assistant answer TEXT to popup BUFFER."
-  (let (prefix)
-    (with-current-buffer buffer
-      (setq prefix (if faltoo-popup-stream-needs-answer-separator "\n" ""))
-      (setq faltoo-popup-stream-needs-answer-separator nil))
+  "Append answer TEXT to BUFFER's stream."
+  (let ((prefix (with-current-buffer buffer
+                  (prog1 (if faltoo-ui-stream-after-block "\n" "")
+                    (setq faltoo-ui-stream-after-block nil)))))
     (faltoo-popup-append buffer (concat prefix text) t)))
 
 (defun faltoo-popup-append-stream-block (buffer text &optional face)
-  "Append compact quoted stream block TEXT to popup BUFFER."
-  (let ((body (concat "> " (mapconcat #'identity (split-string text "\n") "\n> ") "\n"))
-        prefix start)
-    (with-current-buffer buffer
-      (let ((end (point-max)))
-        (setq prefix (cond
-                      (faltoo-popup-stream-needs-answer-separator "")
-                      ((= end (point-min)) "")
-                      ((not (= (char-before end) ?\n)) "\n\n")
-                      ((and (> end (1+ (point-min)))
-                            (= (char-before (1- end)) ?\n))
-                       "")
-                      (t "\n")))
-        (setq start (+ end (length prefix))))
-      (setq faltoo-popup-stream-needs-answer-separator t))
-    (faltoo-popup-append buffer (concat prefix body) t)
-    (when face
-      (with-current-buffer buffer
-        (let ((overlay (make-overlay start (point-max) nil nil nil)))
-          (overlay-put overlay 'face face)
-          (overlay-put overlay 'priority 10))))))
+  "Append TEXT to BUFFER's stream as a quoted block, highlighted with FACE."
+  (with-current-buffer buffer
+    (let* ((end (point-max))
+           ;; Start the block on its own line, after one blank line.
+           (prefix (cond
+                    ;; Consecutive blocks stay together.
+                    (faltoo-ui-stream-after-block "")
+                    ((= end (point-min)) "")
+                    ((/= (char-before end) ?\n) "\n\n")
+                    ((and (> end (1+ (point-min))) (= (char-before (1- end)) ?\n)) "")
+                    (t "\n")))
+           (start (+ end (length prefix))))
+      (setq faltoo-ui-stream-after-block t)
+      (faltoo-popup-append
+       buffer
+       (concat prefix "> " (mapconcat #'identity (split-string (string-trim-right text) "\n") "\n> ") "\n")
+       t)
+      (when face
+        (faltoo-ui-highlight start (point-max) face)))))
 
 
 (provide 'faltoo-ui)
