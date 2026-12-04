@@ -855,11 +855,9 @@ Task completed."))
                `(((role . "user") (text . ,notification))) root)
             (with-current-buffer (faltoo-chat-buffer root)
               (let ((inhibit-read-only t))
-                (mapc #'delete-overlay faltoo-chat-user-overlays)
-                (setq faltoo-chat-user-overlays nil
-                      faltoo-chat-prompt-marker nil
+                (setq faltoo-chat-prompt-marker nil
                       faltoo-chat-prompt-heading-marker nil)
-                (erase-buffer)))
+                (faltoo-chat--clear)))
             (faltoo-chat-append-message notification root))
           (with-current-buffer (faltoo-chat-buffer root)
             (should (string-prefix-p "# Background Update

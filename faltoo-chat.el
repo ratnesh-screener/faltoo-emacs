@@ -12,9 +12,6 @@
 
 (defvar-local faltoo-chat-prompt-marker nil)
 (defvar-local faltoo-chat-prompt-heading-marker nil)
-(defvar-local faltoo-chat-user-overlays nil)
-(defvar-local faltoo-chat-tool-overlays nil)
-(defvar-local faltoo-chat-assistant-overlays nil)
 (defvar-local faltoo-chat-stream-heading-marker nil)
 (defvar-local faltoo-chat-stream-answer-started nil)
 (defvar-local faltoo-chat-stream-last-block nil)
@@ -86,25 +83,23 @@
       (setq-local list-buffers-directory workspace))
     buf))
 
-(defun faltoo-chat--highlight-block (start end face overlays-var)
+(defun faltoo-chat--highlight-block (start end face)
+  "Highlight START..END with FACE; `faltoo-chat--clear' removes it.
+Tagged, since comments put their own overlays in transcripts too."
   (let ((overlay (make-overlay start end nil nil nil)))
     (overlay-put overlay 'face face)
     (overlay-put overlay 'priority 10)
-    (push overlay (symbol-value overlays-var))))
+    (overlay-put overlay 'faltoo-chat t)))
 
-(defun faltoo-chat--highlight-user-block (start end)
-  (faltoo-chat--highlight-block start (min (1+ end) (point-max))
-                                'faltoo-chat-user-face 'faltoo-chat-user-overlays))
+(defun faltoo-chat--highlight-heading (start face)
+  "Highlight the heading line at START with FACE, through its newline."
+  (faltoo-chat--highlight-block
+   start (min (1+ (save-excursion (goto-char start) (line-end-position))) (point-max)) face))
 
-(defun faltoo-chat--highlight-tool-block (start end)
-  (faltoo-chat--highlight-block start end 'faltoo-chat-tool-face 'faltoo-chat-tool-overlays))
-
-(defun faltoo-chat--highlight-hook-feedback-block (start end)
-  (faltoo-chat--highlight-block start end 'faltoo-chat-hook-feedback-face 'faltoo-chat-tool-overlays))
-
-(defun faltoo-chat--highlight-assistant-block (start end)
-  (faltoo-chat--highlight-block start (min (1+ end) (point-max))
-                                'faltoo-chat-assistant-face 'faltoo-chat-assistant-overlays))
+(defun faltoo-chat--clear ()
+  "Empty the transcript buffer and its highlights."
+  (remove-overlays (point-min) (point-max) 'faltoo-chat t)
+  (erase-buffer))
 
 (defconst faltoo-chat--hook-feedback-separator "────────────────")
 
@@ -144,8 +139,7 @@
   (faltoo-chat--insert-rule)
   (let ((start (point)))
     (insert "# Assistant\n\n")
-    (faltoo-chat--highlight-assistant-block
-     start (save-excursion (goto-char start) (line-end-position)))))
+    (faltoo-chat--highlight-heading start 'faltoo-chat-assistant-face)))
 
 (defun faltoo-chat--insert-message (message &optional assistant-continuation)
   (let* ((start (point))
@@ -160,9 +154,7 @@
       (faltoo-chat--insert-rule)
       (setq start (point))
       (insert background "\n\n")
-      (faltoo-chat--highlight-block
-       start (save-excursion (goto-char start) (line-end-position))
-       'faltoo-chat-background-face 'faltoo-chat-user-overlays))
+      (faltoo-chat--highlight-heading start 'faltoo-chat-background-face))
      ((member role-key '("tool" "hook-feedback"))
       (setq text (if (string= role-key "hook-feedback")
                      (faltoo-chat--format-hook-feedback text)
@@ -171,9 +163,9 @@
         (insert "\n"))
       (setq start (point))
       (insert "> " (mapconcat #'identity (split-string (string-trim-right text) "\n") "\n> ") "\n")
-      (if (string= role-key "hook-feedback")
-          (faltoo-chat--highlight-hook-feedback-block start (point))
-        (faltoo-chat--highlight-tool-block start (point))))
+      (faltoo-chat--highlight-block start (point) (if (string= role-key "hook-feedback")
+                                                      'faltoo-chat-hook-feedback-face
+                                                    'faltoo-chat-tool-face)))
      ((and assistant-continuation (string= role-key "assistant"))
       (unless (looking-back "\n\n" nil)
         (unless (looking-back "\n" nil)
@@ -183,14 +175,10 @@
      (t
       (faltoo-chat--insert-rule)
       (setq start (point))
-      (insert (format "# %s" role))
-      (let ((heading-end (point)))
-        (insert "\n\n" text "\n\n")
-        (cond
-         ((string= role-key "user")
-          (faltoo-chat--highlight-user-block start heading-end))
-         ((string= role-key "assistant")
-          (faltoo-chat--highlight-assistant-block start heading-end))))))))
+      (insert (format "# %s" role) "\n\n" text "\n\n")
+      (pcase role-key
+        ("user" (faltoo-chat--highlight-heading start 'faltoo-chat-user-face))
+        ("assistant" (faltoo-chat--highlight-heading start 'faltoo-chat-assistant-face)))))))
 
 (defun faltoo-chat--insert-user-prompt ()
   (goto-char (point-max))
@@ -201,25 +189,18 @@
     (setq faltoo-chat-prompt-heading-marker (point-marker))
     (insert "# User\n\n")
     (setq faltoo-chat-prompt-marker (point-marker))
-    (faltoo-chat--highlight-user-block
-     start (save-excursion (goto-char start) (line-end-position)))))
+    (faltoo-chat--highlight-heading start 'faltoo-chat-user-face)))
 
 (defun faltoo-chat-render (messages &optional workspace)
   "Render MESSAGES into the workspace transcript with an editable prompt."
   (let ((buf (faltoo-chat-buffer workspace)))
     (with-current-buffer buf
       (let ((inhibit-read-only t))
-        (mapc #'delete-overlay faltoo-chat-user-overlays)
-        (mapc #'delete-overlay faltoo-chat-tool-overlays)
-        (mapc #'delete-overlay faltoo-chat-assistant-overlays)
-        (setq faltoo-chat-user-overlays nil
-              faltoo-chat-tool-overlays nil
-              faltoo-chat-assistant-overlays nil
-              faltoo-chat-stream-heading-marker nil
+        (setq faltoo-chat-stream-heading-marker nil
               faltoo-chat-stream-answer-started nil
               faltoo-chat-stream-last-block nil
               faltoo-chat-prompt-heading-marker nil)
-        (erase-buffer)
+        (faltoo-chat--clear)
         (faltoo-chat--insert-messages messages)
         (faltoo-ui-align-tables (point-min) (point-max))
         (faltoo-chat--insert-user-prompt))
@@ -269,12 +250,7 @@
   (interactive)
   (let ((inhibit-read-only t)
         (point (point)))
-    (mapc #'delete-overlay (append faltoo-chat-user-overlays faltoo-chat-tool-overlays
-                                   faltoo-chat-assistant-overlays))
-    (setq faltoo-chat-user-overlays nil
-          faltoo-chat-tool-overlays nil
-          faltoo-chat-assistant-overlays nil)
-    (erase-buffer)
+    (faltoo-chat--clear)
     (faltoo-chat--insert-messages
      (faltoo-bridge-subagent-messages faltoo-agent-id default-directory))
     (goto-char (min point (point-max)))))
@@ -451,8 +427,7 @@ ROLE defaults to a user turn; a tool ROLE quotes TEXT after the last answer."
                 faltoo-chat-stream-answer-started nil
                 faltoo-chat-stream-last-block nil)
           (insert (format "# %s\n\n" title))
-          (faltoo-chat--highlight-assistant-block
-           start (save-excursion (goto-char start) (line-end-position))))))
+          (faltoo-chat--highlight-heading start 'faltoo-chat-assistant-face))))
     buf))
 
 (defun faltoo-chat-append-stream (text &optional workspace)
@@ -488,7 +463,7 @@ ROLE defaults to a user turn; a tool ROLE quotes TEXT after the last answer."
       (setq faltoo-chat-stream-last-block t)
       (faltoo-popup-append (current-buffer) (concat prefix body "\n") t)
       (when face
-        (faltoo-chat--highlight-block start (point-max) face 'faltoo-chat-tool-overlays)))))
+        (faltoo-chat--highlight-block start (point-max) face)))))
 
 (defun faltoo-chat--duration-label (elapsed-seconds)
   (format "%.1fs" elapsed-seconds))
