@@ -26,6 +26,10 @@
 (defvar-local faltoo-review-hidden-type nil
   "Diff row type hidden in this review buffer, or nil for the full view.")
 
+(defvar faltoo-review-word-marks t
+  "Non-nil to mark the words changed within rewritten lines.
+Off, a refresh also skips the `diff' run per hunk that finds them.")
+
 (defvar-local faltoo-review-diff-buffer nil
   "Plain backing buffer for this file's staged and unstaged Magit sections.")
 
@@ -51,7 +55,7 @@
         (magit-insert-unstaged-changes)
         (magit-insert-staged-changes))
       ;; Mark the words changed within rewritten lines, as Magit does.
-      (let ((magit-diff-refine-hunk 'all))
+      (let ((magit-diff-refine-hunk (and faltoo-review-word-marks 'all)))
         (magit-diff-update-hunk-refinement))
       (set-buffer-modified-p nil)
       (oref magit-root-section children))))
@@ -66,6 +70,7 @@
                    ("s" . faltoo-stage-current-hunk)
                    ("h" . faltoo-chat)
                    ("o" . faltoo-review-cycle-view)
+                   ("w" . faltoo-review-toggle-word-marks)
                    ("r" . faltoo-vc-refresh)
                    ("R" . faltoo-review-unstaged)
                    ("u" . faltoo-unstage-current-hunk)
@@ -113,6 +118,13 @@
                        (get-text-property (overlay-start overlay) 'faltoo-review-line-type)))))
   (message "Faltoo review: %s"
            (pcase faltoo-review-hidden-type ('insert "removed") ('delete "added") (_ "full"))))
+
+(defun faltoo-review-toggle-word-marks ()
+  "Turn the marks on changed words on or off, in every review buffer."
+  (interactive)
+  (setq faltoo-review-word-marks (not faltoo-review-word-marks))
+  (faltoo-review-refresh-all)
+  (message "Faltoo review: word marks %s" (if faltoo-review-word-marks "on" "off")))
 
 (defun faltoo-review-header-line ()
   "Return visible review header text."

@@ -81,6 +81,7 @@ In review buffers, single keys:
 | `S` / `U` | Stage / unstage the file |
 | `r` / `R` | Refresh this file / re-read the unstaged set |
 | `o` | Cycle full, removed-only, added-only |
+| `w` | Turn the marks on changed words on or off |
 | `a` / `l` | Ask / last response |
 | `c` / `C` | Comment on lines / on the file |
 | `m` / `d` | Comment list / delete comment |

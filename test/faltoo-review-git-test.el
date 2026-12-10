@@ -445,6 +445,12 @@
        (should (equal (refined 'diff-refine-added) '("List" "List")))
        ;; When the review refreshes, the marks are not doubled.
        (faltoo-review-refresh-buffer)
-       (should (equal (refined 'diff-refine-added) '("List" "List")))))))
+       (should (equal (refined 'diff-refine-added) '("List" "List")))
+       ;; When pressing w, the marks go, and come back on the next press.
+       (should (eq (keymap-lookup faltoo-review-mode-map "w") #'faltoo-review-toggle-word-marks))
+       (faltoo-review-toggle-word-marks)
+       (should-not (or (refined 'diff-refine-removed) (refined 'diff-refine-added)))
+       (faltoo-review-toggle-word-marks)
+       (should (equal (refined 'diff-refine-removed) '("list" "list")))))))
 
 ;;; faltoo-review-git-test.el ends here
