@@ -18,12 +18,12 @@
 |---|---|
 | `faltoo.el` | Entrypoint, command map, reload |
 | `faltoo-core.el` | Workspace state, source context, status, source reload, quit guard |
-| `faltoo-connector.el` | The four functions the core uses to talk to a CLI: send, cancel, history, commands |
+| `faltoo-connector.el` | The four functions the core uses to talk to a CLI (send, cancel, history, commands); saved workspace settings, e.g. the connector |
 | `faltoo-request.el` | Shared request and stream routing |
 | `faltoo-chat.el` | Workspace transcripts, history rendering, sub-agent views |
 | `faltoo-queue.el` | Editable workspace FIFO and consumption |
 | `faltoo-ui.el` | Faces, posframe lifecycle, shared Markdown setup, popup building blocks, input popup, streaming |
-| `faltoo-session.el` | `C-c /` menu of the connector's commands, and the shared picker |
+| `faltoo-session.el` | `C-c /` menu of the connector's commands, `C-c f b` connector choice, the shared picker |
 | `connectors/faltoo-claude.el` | Claude connector over `claude -p` stream-json: process, turns, history, sessions, commands, sub-agents |
 | `faltoo-prompts.el` | Saved prompts, file references, image paste |
 | `faltoo-ask.el` | Ask and last-response popups |

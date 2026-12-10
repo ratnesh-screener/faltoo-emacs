@@ -38,6 +38,8 @@ A compaction resets them; Claude itself auto-compacts near its limit."
           "something else. Answer it from what is already in the conversation, in one reply. "
           "Don't continue or resume any task, don't use tools, and don't start sub-agents."))
 
+(add-to-list 'faltoo-connectors 'claude)
+
 (defvar faltoo-claude-processes (make-hash-table :test #'equal)
   "Each workspace's live `claude' process.")
 
@@ -618,7 +620,8 @@ Claude answers within a second, even mid-turn."
     (faltoo-claude--quit process)))
 
 (defun faltoo-restart-daemon ()
-  "Stop this workspace's Claude, e.g. to re-read CLAUDE.md; the next prompt starts it again."
+  "Stop this workspace's Claude, e.g. to re-read CLAUDE.md.
+The next prompt starts it again."
   (interactive)
   (let ((workspace (faltoo-active-workspace)))
     (unless (gethash workspace faltoo-claude-processes)

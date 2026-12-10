@@ -7,13 +7,43 @@
 (require 'cl-lib)
 
 (defcustom faltoo-connector 'claude
-  "Connector workspaces use."
+  "Connector workspaces use unless one was chosen for them."
   :type 'symbol
   :group 'faltoo)
 
-(defun faltoo-connector (_workspace)
-  "Return the connector for WORKSPACE."
-  faltoo-connector)
+(defvar faltoo-connectors nil
+  "Loaded connectors; each connector file adds its symbol.")
+
+;;; Workspace settings
+;; Saved per workspace across restarts: its connector, and what connectors keep.
+
+(defvar faltoo-workspaces-file (expand-file-name "faltoo/workspaces.eld" user-emacs-directory))
+
+(defun faltoo-read-workspace-settings ()
+  "Return the saved settings, ((WORKSPACE . PLIST) ...)."
+  (and (file-exists-p faltoo-workspaces-file)
+       (with-temp-buffer
+         (insert-file-contents faltoo-workspaces-file)
+         (read (current-buffer)))))
+
+(defvar faltoo-workspace-settings (faltoo-read-workspace-settings)
+  "Each workspace's settings, read once since the mode line asks constantly.")
+
+(defun faltoo-workspace-setting (workspace key)
+  (plist-get (alist-get workspace faltoo-workspace-settings nil nil #'equal) key))
+
+(defun faltoo-set-workspace-setting (workspace key value)
+  "Save WORKSPACE's setting KEY as VALUE."
+  (setf (alist-get workspace faltoo-workspace-settings nil nil #'equal)
+        (plist-put (copy-sequence (alist-get workspace faltoo-workspace-settings nil nil #'equal)) key value))
+  (make-directory (file-name-directory faltoo-workspaces-file) t)
+  (with-temp-file faltoo-workspaces-file
+    (let ((print-length nil) (print-level nil))
+      (prin1 faltoo-workspace-settings (current-buffer)))))
+
+(defun faltoo-connector (workspace)
+  "Return WORKSPACE's chosen connector, else `faltoo-connector'."
+  (or (faltoo-workspace-setting workspace 'connector) faltoo-connector))
 
 (cl-defgeneric faltoo-connector-send (connector workspace text on-event on-done)
   "Send prompt TEXT to CONNECTOR in WORKSPACE.

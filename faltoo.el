@@ -60,6 +60,7 @@
                    ("o" . faltoo-chat-directory)
                    ("r" . faltoo-reload)
                    ("R" . faltoo-restart-daemon)
+                   ("b" . faltoo-choose-connector)
                    ("A" . faltoo-subagent)
                    ("q" . faltoo-request-cancel)
                    ("u" . faltoo-review-unstaged)

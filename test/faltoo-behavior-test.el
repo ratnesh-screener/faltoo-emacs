@@ -3489,3 +3489,25 @@ old three
       (delete-directory root t))))
 
 ;;; faltoo-behavior-test.el ends here
+
+(ert-deftest faltoo-connector-choice-is-per-workspace-and-saved ()
+  "Scenario: A workspace keeps its chosen connector across restarts; others use the default."
+  (let* ((dir (make-temp-file "faltoo-workspaces" t))
+         (faltoo-workspaces-file (expand-file-name "faltoo/workspaces.eld" dir))
+         (faltoo-workspace-settings nil)
+         (faltoo-connectors '(claude agy))
+         refreshed)
+    (unwind-protect
+        (cl-letf (((symbol-function 'faltoo-active-workspace) (lambda () "/repo-a/"))
+                  ((symbol-function 'faltoo-chat-refresh) (lambda (workspace) (setq refreshed workspace)))
+                  ((symbol-function 'completing-read) (lambda (&rest _) "agy")))
+          ;; When choosing agy in one workspace.
+          (call-interactively #'faltoo-choose-connector)
+          ;; Then it uses agy and shows its transcript, while another keeps the default.
+          (should (eq (faltoo-connector "/repo-a/") 'agy))
+          (should (eq (faltoo-connector "/repo-b/") 'claude))
+          (should (equal refreshed "/repo-a/"))
+          ;; And after a restart the choice is read back.
+          (setq faltoo-workspace-settings (faltoo-read-workspace-settings))
+          (should (eq (faltoo-connector "/repo-a/") 'agy)))
+      (delete-directory dir t))))

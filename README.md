@@ -36,6 +36,7 @@ All use the `C-c f` prefix:
 | `]` / `[` | Next/previous change |
 | `S` / `U` | Stage/unstage file |
 | `r` / `R` | Reload plugin / restart workspace Claude |
+| `b` | Choose this workspace's CLI connector (saved in `~/.emacs.d/faltoo/workspaces.eld`) |
 
 Ask/comments also work on transcript selections. Snippets contain full lines; review snippets mark additions/deletions with `+`/`-`. Saving an empty comment deletes it. Comments submit in creation order and remain separate between workspaces.
 
