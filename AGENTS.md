@@ -17,21 +17,20 @@
 | File | Responsibility |
 |---|---|
 | `faltoo.el` | Entrypoint, command map, reload |
-| `faltoo-core.el` | Workspace state, source context, status, source reload |
+| `faltoo-core.el` | Workspace state, source context, status, source reload, quit guard |
 | `faltoo-bridge.el` | Python bridge processes, daemon per workspace, JSONL transport |
 | `python/claude_bridge.py` | Bridge CLI over `claude -p` stream-json: turn translation, history, sessions |
 | `faltoo-request.el` | Shared request and stream routing |
 | `faltoo-chat.el` | Workspace transcripts, history rendering, sub-agent views |
 | `faltoo-queue.el` | Editable workspace FIFO and consumption |
-| `faltoo-ui.el` | Posframe lifecycle and shared Markdown setup |
-| `faltoo-compose.el` | Popup layout and stream formatting |
-| `faltoo-faces.el` | Theme-aware faces |
+| `faltoo-ui.el` | Faces, posframe lifecycle, shared Markdown setup, popup building blocks, input popup, streaming |
+| `faltoo-session.el` | `C-c /` session commands and the shared picker |
+| `faltoo-prompts.el` | Saved prompts, file references, image paste |
 | `faltoo-ask.el` | Ask and last-response popups |
 | `faltoo-comments.el` | Pending comments, overlays, navigation, batch prompts |
 | `faltoo-review.el` | Generated full-file review, Magit integration, navigation |
-| `faltoo-quit.el` | Quit guard |
 
-Shared UI belongs in UI/compose; shared stream behavior belongs in request. Do not duplicate these in individual popups.
+Shared UI belongs in UI; shared stream behavior belongs in request. Do not duplicate these in individual popups.
 
 ## Invariants
 

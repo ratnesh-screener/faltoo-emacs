@@ -2,9 +2,9 @@
 
 (require 'subr-x)
 (require 'faltoo-core)
+(require 'faltoo-prompts)
 (require 'faltoo-ui)
 (require 'faltoo-request)
-(require 'faltoo-compose)
 
 (defvar-local faltoo-ask-context nil)
 (defvar-local faltoo-ask-workspace nil)

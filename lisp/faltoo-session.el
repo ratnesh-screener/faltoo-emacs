@@ -1,47 +1,13 @@
-;;; faltoo-compose.el --- Compose helpers for Faltoo popups -*- lexical-binding: t; -*-
+;;; faltoo-session.el --- Session commands and pickers -*- lexical-binding: t; -*-
 
 (require 'cl-lib)
 (require 'subr-x)
 (require 'json)
 (require 'faltoo-core)
 (require 'faltoo-bridge)
-(require 'faltoo-faces)
 (require 'faltoo-ui)
 
 (declare-function faltoo-chat-refresh "faltoo-chat")
-
-(defun faltoo-compose-insert-title (title)
-  "Insert Markdown popup TITLE."
-  (insert "# " title "\n"))
-
-(defun faltoo-compose-insert-meta (label value)
-  "Insert metadata LABEL with VALUE."
-  (insert (propertize (format "%s: " label) 'face 'faltoo-popup-meta-face)
-          (propertize (format "%s" value) 'face 'faltoo-popup-meta-face)
-          "\n"))
-
-(defun faltoo-compose-insert-section (title)
-  "Insert Markdown section TITLE with a proper rule boundary."
-  (let ((start (point)))
-    (unless (bobp)
-      (cond
-       ((looking-back "\n\n" nil))
-       ((looking-back "\n" nil) (insert "\n"))
-       (t (insert "\n\n"))))
-    (insert "---\n## " title "\n\n")
-    (add-text-properties start (point) '(rear-nonsticky t))))
-
-(defun faltoo-compose-insert-code (code &optional language)
-  "Insert CODE as a Markdown code block for LANGUAGE."
-  (insert "```" (or language "text") "\n")
-  (let ((start (point)))
-    (insert code)
-    (add-text-properties start (point) '(face faltoo-popup-code-face)))
-  (insert "\n```\n"))
-
-(defun faltoo-compose-insert-help (text)
-  "Insert dim help TEXT."
-  (insert "\n" (propertize text 'face 'faltoo-popup-meta-face) "\n"))
 
 (defconst faltoo-session-commands
   '(("/name" "name the current session" faltoo-session-name)
@@ -98,50 +64,9 @@ ANNOTATION returns an item's completion annotation. A repeated label gets
     (faltoo-chat-refresh)
     (message "Faltoo session named: %s" (alist-get 'session_id info))))
 
-
 (defvar faltoo-request-processes)
 
 (declare-function faltoo-request-message "faltoo-request")
-
-(defvar-local faltoo-input-text-marker nil)
-(defvar-local faltoo-input-on-submit nil)
-(defvar-local faltoo-input-allow-empty nil)
-
-(defvar faltoo-input-mode-map
-  (let ((map (make-sparse-keymap)))
-    (set-keymap-parent map faltoo-popup-mode-map)
-    (define-key map (kbd "C-c C-c") #'faltoo-input-submit)
-    (define-key map (kbd "C-c C-f") #'faltoo-insert-file-reference)
-    (define-key map (kbd "C-c C-v") #'faltoo-paste-image)
-    map))
-
-(define-derived-mode faltoo-input-mode faltoo-popup-mode "Faltoo-Input"
-  "Editable popup that hands its text to a callback on submit.")
-
-(defun faltoo-popup-read (title workspace on-submit &optional allow-empty)
-  "Read text for WORKSPACE in a popup titled TITLE.
-\\[faltoo-input-submit] closes it and calls ON-SUBMIT with the trimmed text;
-empty text is refused unless ALLOW-EMPTY."
-  (let ((buf (faltoo-popup-buffer "*Faltoo Input*" #'faltoo-input-mode)))
-    (with-current-buffer buf
-      (setq default-directory workspace
-            faltoo-input-on-submit on-submit
-            faltoo-input-allow-empty allow-empty)
-      (faltoo-compose-insert-title title)
-      (faltoo-compose-insert-help "C-c C-c send · C-c C-k/C-g close · C-c C-f file")
-      (insert "\n")
-      (setq faltoo-input-text-marker (point-marker)))
-    (faltoo-popup-show buf 80 12)))
-
-(defun faltoo-input-submit ()
-  "Close the input popup and hand its text to its callback."
-  (interactive)
-  (let ((text (string-trim (buffer-substring-no-properties faltoo-input-text-marker (point-max))))
-        (on-submit faltoo-input-on-submit))
-    (when (and (string-empty-p text) (not faltoo-input-allow-empty))
-      (user-error "Nothing to send"))
-    (faltoo-popup-close)
-    (funcall on-submit text)))
 
 (defun faltoo-session-steer ()
   "Steer the running Claude answer; Claude takes the text at its next step."
@@ -329,50 +254,5 @@ The answer streams into a reusable buffer shown without taking focus."
                                (lambda (command) (format "%s — %s" (car command) (cadr command)))
                                #'ignore))))
 
-(defun faltoo-insert-file-reference ()
-  "Insert a backtick file reference using Git tracked/untracked files."
-  (interactive)
-  (let* ((default-directory (faltoo-workspace))
-         (files (split-string (shell-command-to-string "git ls-files --cached --others --exclude-standard") "\n" t))
-         (file (completing-read "File: " files nil t)))
-    (insert "`" file "`")))
-
-(defun faltoo-paste-image ()
-  "Save the clipboard image to a temporary file and insert its path.
-Claude reads images from paths in the prompt."
-  (interactive)
-  (let ((png (gui-get-selection 'CLIPBOARD 'image/png))
-        (coding-system-for-write 'no-conversion))
-    ;; macOS answers "" rather than nil when no image is copied.
-    (when (length= png 0)
-      (user-error "No PNG image on the clipboard"))
-    (insert "`" (make-temp-file "faltoo-image-" nil ".png" png) "`")))
-
-(defcustom faltoo-prompts-directory (locate-user-emacs-file "faltoo/prompts/")
-  "Directory of saved prompts for \\[faltoo-insert-prompt-template], one file each.
-They belong to no CLI; each file's name is the prompt's name."
-  :type 'directory
-  :group 'faltoo)
-
-(defun faltoo-insert-prompt-template ()
-  "Insert a saved prompt from `faltoo-prompts-directory' for editing."
-  (interactive)
-  (let* ((files (or (and (file-directory-p faltoo-prompts-directory)
-                         (directory-files faltoo-prompts-directory t "\\`[^.]"))
-                    (user-error "No saved prompts in %s" faltoo-prompts-directory)))
-         (prompts (mapcar (lambda (file)
-                            (cons (file-name-base file)
-                                  (string-trim (with-temp-buffer
-                                                 (insert-file-contents file)
-                                                 (buffer-string)))))
-                          files)))
-    (insert (cdr (faltoo-session-pick
-                  "Prompt: " prompts
-                  (lambda (prompt)
-                    (format "%s — %s" (car prompt)
-                            (truncate-string-to-width (string-join (split-string (cdr prompt)) " ")
-                                                      48 nil nil "…")))
-                  #'ignore)))))
-
-(provide 'faltoo-compose)
-;;; faltoo-compose.el ends here
+(provide 'faltoo-session)
+;;; faltoo-session.el ends here

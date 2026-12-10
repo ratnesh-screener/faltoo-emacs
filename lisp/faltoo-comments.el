@@ -3,11 +3,10 @@
 (require 'cl-lib)
 (require 'subr-x)
 (require 'faltoo-core)
+(require 'faltoo-prompts)
 (require 'faltoo-ui)
 (require 'faltoo-chat)
 (require 'faltoo-request)
-(require 'faltoo-compose)
-(require 'faltoo-faces)
 
 (cl-defstruct faltoo-comment
   file path start end code text overlay source-buffer display-start display-end display-type)

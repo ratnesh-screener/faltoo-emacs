@@ -2,11 +2,11 @@
 
 (require 'subr-x)
 (require 'faltoo-core)
+(require 'faltoo-prompts)
 (require 'faltoo-bridge)
 (require 'faltoo-ui)
-(require 'faltoo-faces)
 (require 'markdown-mode)
-(require 'faltoo-compose)
+(require 'faltoo-session)
 
 (declare-function faltoo-request-message "faltoo-request")
 

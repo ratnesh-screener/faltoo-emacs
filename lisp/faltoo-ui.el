@@ -2,12 +2,70 @@
 
 (require 'posframe)
 (require 'markdown-mode)
+(require 'subr-x)
 
 (declare-function posframe-poshandler-frame-center "posframe")
+(declare-function faltoo-insert-file-reference "faltoo-prompts")
+(declare-function faltoo-paste-image "faltoo-prompts")
+(declare-function faltoo-insert-prompt-template "faltoo-prompts")
 (declare-function markdown-table-align "markdown-mode")
 (declare-function markdown-table-at-point-p "markdown-mode")
 (declare-function markdown-table-end "markdown-mode")
 (defvar markdown-table-line-regexp)
+
+;;; Faces
+
+(defface faltoo-popup-meta-face
+  '((t :inherit font-lock-comment-face))
+  "Face for Faltoo popup metadata.")
+
+(defface faltoo-popup-code-face
+  '((t :inherit fixed-pitch))
+  "Face for Faltoo popup code context.")
+
+(defface faltoo-review-comment-face
+  '((t :extend t :background "#3a2f00"))
+  "Face for pending Faltoo review comment lines.")
+
+(defface faltoo-chat-user-face
+  '((t :inherit (font-lock-builtin-face region) :weight bold :extend t))
+  "Theme-aware highlighted face for user headings in the transcript.")
+
+(defface faltoo-chat-assistant-face
+  '((t :inherit (success region) :weight bold :extend t))
+  "Theme-aware highlighted face for assistant headings in the transcript.")
+
+(defface faltoo-chat-background-face
+  '((t :inherit warning :weight bold))
+  "Theme-aware face for background-update headings in the transcript.")
+
+(defun faltoo-chat-apply-theme-faces (&rest _)
+  "Keep transcript heading colors visible over Markdown heading faces."
+  (let ((heading-background (face-background 'region nil t)))
+    (dolist (faces `((faltoo-chat-user-face font-lock-builtin-face
+                     (font-lock-builtin-face region) ,heading-background)
+                    (faltoo-chat-assistant-face success
+                     (success region)
+                     ,heading-background)
+                    (faltoo-chat-background-face warning warning nil)))
+      (set-face-attribute (car faces) nil
+                          :inherit (nth 2 faces)
+                          :foreground (face-foreground (cadr faces) nil t)
+                          :background (or (nth 3 faces) 'unspecified)
+                          :weight 'bold :extend t))))
+
+(add-hook 'enable-theme-functions #'faltoo-chat-apply-theme-faces)
+(faltoo-chat-apply-theme-faces)
+
+(defface faltoo-chat-tool-face
+  '((t :inherit font-lock-comment-face))
+  "Theme-aware face for truncated tool blocks in the Faltoo transcript.")
+
+(defface faltoo-chat-error-face
+  '((t :inherit error))
+  "Theme-aware face for Faltoo stream errors in the transcript.")
+
+;;; Popups
 
 (defvar faltoo-popup-buffer "*Faltoo Popup*")
 
@@ -173,6 +231,83 @@ When PRESERVE-READER-POSITION is non-nil, keep existing window scroll and point.
       (when face
         (faltoo-ui-highlight start (point-max) face)))))
 
+
+;;; Popup building blocks and the input popup
+
+(defun faltoo-compose-insert-title (title)
+  "Insert Markdown popup TITLE."
+  (insert "# " title "\n"))
+
+(defun faltoo-compose-insert-meta (label value)
+  "Insert metadata LABEL with VALUE."
+  (insert (propertize (format "%s: " label) 'face 'faltoo-popup-meta-face)
+          (propertize (format "%s" value) 'face 'faltoo-popup-meta-face)
+          "\n"))
+
+(defun faltoo-compose-insert-section (title)
+  "Insert Markdown section TITLE with a proper rule boundary."
+  (let ((start (point)))
+    (unless (bobp)
+      (cond
+       ((looking-back "\n\n" nil))
+       ((looking-back "\n" nil) (insert "\n"))
+       (t (insert "\n\n"))))
+    (insert "---\n## " title "\n\n")
+    (add-text-properties start (point) '(rear-nonsticky t))))
+
+(defun faltoo-compose-insert-code (code &optional language)
+  "Insert CODE as a Markdown code block for LANGUAGE."
+  (insert "```" (or language "text") "\n")
+  (let ((start (point)))
+    (insert code)
+    (add-text-properties start (point) '(face faltoo-popup-code-face)))
+  (insert "\n```\n"))
+
+(defun faltoo-compose-insert-help (text)
+  "Insert dim help TEXT."
+  (insert "\n" (propertize text 'face 'faltoo-popup-meta-face) "\n"))
+
+(defvar-local faltoo-input-text-marker nil)
+
+(defvar-local faltoo-input-on-submit nil)
+
+(defvar-local faltoo-input-allow-empty nil)
+
+(defvar faltoo-input-mode-map
+  (let ((map (make-sparse-keymap)))
+    (set-keymap-parent map faltoo-popup-mode-map)
+    (define-key map (kbd "C-c C-c") #'faltoo-input-submit)
+    (define-key map (kbd "C-c C-f") #'faltoo-insert-file-reference)
+    (define-key map (kbd "C-c C-v") #'faltoo-paste-image)
+    map))
+
+(define-derived-mode faltoo-input-mode faltoo-popup-mode "Faltoo-Input"
+  "Editable popup that hands its text to a callback on submit.")
+
+(defun faltoo-popup-read (title workspace on-submit &optional allow-empty)
+  "Read text for WORKSPACE in a popup titled TITLE.
+\\[faltoo-input-submit] closes it and calls ON-SUBMIT with the trimmed text;
+empty text is refused unless ALLOW-EMPTY."
+  (let ((buf (faltoo-popup-buffer "*Faltoo Input*" #'faltoo-input-mode)))
+    (with-current-buffer buf
+      (setq default-directory workspace
+            faltoo-input-on-submit on-submit
+            faltoo-input-allow-empty allow-empty)
+      (faltoo-compose-insert-title title)
+      (faltoo-compose-insert-help "C-c C-c send · C-c C-k/C-g close · C-c C-f file")
+      (insert "\n")
+      (setq faltoo-input-text-marker (point-marker)))
+    (faltoo-popup-show buf 80 12)))
+
+(defun faltoo-input-submit ()
+  "Close the input popup and hand its text to its callback."
+  (interactive)
+  (let ((text (string-trim (buffer-substring-no-properties faltoo-input-text-marker (point-max))))
+        (on-submit faltoo-input-on-submit))
+    (when (and (string-empty-p text) (not faltoo-input-allow-empty))
+      (user-error "Nothing to send"))
+    (faltoo-popup-close)
+    (funcall on-submit text)))
 
 (provide 'faltoo-ui)
 ;;; faltoo-ui.el ends here

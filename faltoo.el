@@ -8,22 +8,21 @@
 
 (require 'faltoo-core)
 (require 'faltoo-bridge)
-(require 'faltoo-faces)
 (require 'faltoo-ui)
-(require 'faltoo-compose)
+(require 'faltoo-session)
+(require 'faltoo-prompts)
 (require 'faltoo-chat)
 (require 'faltoo-queue)
 (require 'faltoo-request)
 (require 'faltoo-ask)
 (require 'faltoo-comments)
 (require 'faltoo-review)
-(require 'faltoo-quit)
 
 (defconst faltoo-reload-files
   '("lisp/faltoo-core.el"
-    "lisp/faltoo-faces.el"
     "lisp/faltoo-ui.el"
-    "lisp/faltoo-compose.el"
+    "lisp/faltoo-session.el"
+    "lisp/faltoo-prompts.el"
     "lisp/faltoo-bridge.el"
     "lisp/faltoo-chat.el"
     "lisp/faltoo-queue.el"
@@ -31,7 +30,6 @@
     "lisp/faltoo-ask.el"
     "lisp/faltoo-comments.el"
     "lisp/faltoo-review.el"
-    "lisp/faltoo-quit.el"
     "faltoo.el")
   "Files `faltoo-reload' loads, in dependency order, relative to `faltoo-root'.")
 

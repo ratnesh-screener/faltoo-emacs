@@ -7,8 +7,6 @@
 (require 'faltoo-chat)
 (require 'faltoo-queue)
 (require 'faltoo-ui)
-(require 'faltoo-faces)
-(require 'faltoo-compose)
 
 (defvar faltoo-request-processes (make-hash-table :test #'equal))
 (defvar faltoo-request-cancelled (make-hash-table :test #'equal))
