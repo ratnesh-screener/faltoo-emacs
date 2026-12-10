@@ -410,11 +410,6 @@ Call ON-EVENT for each JSONL event and ON-DONE with t/nil at exit."
     proc))
 
 
-(defun faltoo-bridge-tree-rows-stream (workspace on-event on-done)
-  "Stream compact transcript tree rows for WORKSPACE as JSONL events."
-  (faltoo-bridge--oneshot-stream (list "tree-rows" "--workspace" workspace)
-                                 `((workspace . ,workspace)) on-event on-done))
-
 (defun faltoo-bridge-cancel-stream (process)
   "Cancel a running Faltoo bridge PROCESS."
   (if (process-get process 'faltoo-claude)
@@ -475,10 +470,6 @@ Call ON-EVENT for each JSONL event and ON-DONE with t/nil at exit."
 (defun faltoo-bridge-subagent-messages (agent-id workspace)
   "Return Claude sub-agent AGENT-ID's history messages in WORKSPACE."
   (alist-get 'messages (faltoo-bridge-call "subagent-messages" workspace `((agent_id . ,agent-id)))))
-
-(defun faltoo-bridge-messages-path (workspace)
-  (string-trim
-   (faltoo-bridge-call-raw (list "messages-path" "--workspace" workspace) nil workspace)))
 
 (provide 'faltoo-bridge)
 ;;; faltoo-bridge.el ends here

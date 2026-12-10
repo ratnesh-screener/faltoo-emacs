@@ -7,7 +7,6 @@
 (require 'faltoo-bridge)
 (require 'faltoo-faces)
 (require 'faltoo-ui)
-(require 'faltoo-tree)
 
 (declare-function faltoo-chat-refresh "faltoo-chat")
 
@@ -73,8 +72,7 @@
     ("/btw" "ask Claude a side question, kept out of the session" faltoo-session-btw)
     ("/compact" "summarize the Claude conversation to free context" faltoo-session-compact)
     ("/model" "switch the Claude model for this session" faltoo-session-model)
-    ("/effort" "set Claude's reasoning effort for this session" faltoo-session-effort)
-    ("/tree" "inspect current session messages" faltoo-session-tree))
+    ("/effort" "set Claude's reasoning effort for this session" faltoo-session-effort))
   "Built-in session commands handled by Emacs: name, description, command.")
 
 (defun faltoo-session-pick (prompt items label annotation &optional duplicate)
@@ -288,11 +286,6 @@ The answer streams into a reusable buffer shown without taking focus."
                   (eq token (buffer-local-value 'faltoo-btw-question buf)))
          (message (if ok "Side question answered" "Side question failed")))))
     (display-buffer buf)))
-
-(defun faltoo-session-tree ()
-  "Open the current Faltoo session transcript inspector."
-  (interactive)
-  (faltoo-tree-open (faltoo-active-workspace)))
 
 (defun faltoo-session-status--pretty-json (text)
   "Return pretty JSON for TEXT, or TEXT when parsing fails."
