@@ -89,10 +89,10 @@
        ;; When a source-buffer request is sent.
        (faltoo-request-message "source question"))
 
-     ;; Then the transcript contains the source prompt before the assistant response.
+     ;; Then the transcript contains the source prompt and submitted status before the assistant response.
      (with-current-buffer (faltoo-test--chat-buffer-name)
        (should (string-match-p
-                "# User\n\nsource question\n\n---\n# Assistant"
+                "# User\n\nsource question\n\n---\n# Assistant\n\n> Submitted message\\. Waiting for assistant\\.\\.\\.\n\nassistant answer"
                 (buffer-string)))))))
 
 (ert-deftest faltoo-request-allows-parallel-streams-in-different-workspaces ()

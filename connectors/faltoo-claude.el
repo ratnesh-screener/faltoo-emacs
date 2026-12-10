@@ -588,8 +588,7 @@ The next prompt starts it again."
             ;; Claude does not echo slash commands it runs, so remember the text to echo it.
             faltoo-claude--command (and (string-prefix-p "/" text) text))
       (faltoo-claude--schedule-idle-stop process))
-    (faltoo-claude--write process `((type . "user") (message . ((role . "user") (content . ,text)))))
-    (funcall on-event '((classes . "status") (text . "Submitted message. Waiting for assistant...")))))
+    (faltoo-claude--write process `((type . "user") (message . ((role . "user") (content . ,text)))))))
 
 (cl-defmethod faltoo-connector-cancel ((_ (eql claude)) workspace)
   ;; An interrupt, since killing Claude would also kill its background tasks.

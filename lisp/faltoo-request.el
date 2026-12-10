@@ -105,6 +105,7 @@ START is called with the event and completion callbacks."
       (faltoo-request--stream
        workspace (plist-get entry :popup-buffer) (plist-get entry :on-done)
        (lambda (on-event on-done)
+         (funcall on-event '((classes . "status") (text . "Submitted message. Waiting for assistant...")))
          (faltoo-connector-send (faltoo-connector workspace) workspace
                                 (plist-get entry :text) on-event on-done))))))
 

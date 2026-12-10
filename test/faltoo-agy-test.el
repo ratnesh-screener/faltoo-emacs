@@ -113,8 +113,11 @@ PROMPT-REPLIES takes a prompt's text and request id and returns agy's messages."
                      '((outcome . ((outcome . "selected") (optionId . "allow"))))))
       ;; And the answer streamed into the transcript and finished.
       (with-current-buffer (faltoo-chat-buffer-name-for workspace)
-        (should (string-match-p "# User\n\nFix it\n\n---\n# Assistant\n\nLooking\\.\n\n> Execute: ls /\n\nDone\\."
-                                (buffer-string))))
+        (should (string-match-p
+                 (concat "# User\n\nFix it\n\n---\n# Assistant\n\n"
+                         "> Submitted message\\. Waiting for assistant\\.\\.\\.\n\n"
+                         "Looking\\.\n\n> Execute: ls /\n\nDone\\.")
+                 (buffer-string))))
       (should (eq done t))
       ;; And the session's history holds it.
       (should (equal (faltoo-connector-history 'agy workspace nil)
