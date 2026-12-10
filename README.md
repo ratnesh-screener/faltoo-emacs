@@ -1,6 +1,6 @@
 # faltoo-emacs
 
-Code-first Emacs client for Claude Code. Ask about code in popups, batch review comments, and keep the transcript available as history.
+Code-first Emacs client for Claude Code and Antigravity (`agy`). Ask about code in popups, batch review comments, and keep the transcript available as history.
 
 ## Setup
 
@@ -16,6 +16,8 @@ Workspaces follow the buffer's Git root, or its folder outside Git. Generic chat
 It runs `faltoo-claude-command` (`claude`) headless with `bypassPermissions`. Each workspace continues its most recent Claude session in that directory; `/reset`, `/resume`, and `/name` share sessions and names with the CLI's `claude -r`. Switching sessions asks first if Claude background tasks are running. The status shows `Claude:answering`.
 
 Each workspace keeps one `claude` process, so background tasks survive between turns, and Claude's answers to finished tasks stream in as background updates. Cancelling interrupts the turn without killing background tasks. The process stops after `faltoo-claude-idle-seconds` once no background task is running. `faltoo-reload` reloads Elisp without stopping it; `C-c f R` restarts it, e.g. to re-read `CLAUDE.md`.
+
+`C-c f b` switches a workspace to Antigravity, run as `faltoo-agy-command` (`agy acp`, the Agent Client Protocol). Its tool requests are approved automatically. Each workspace remembers its agy session; `C-c /` offers `/reset`, `/resume`, and `/status`, agy's config options (`/model`, `/thought_level`, `/mode`), and agy's own commands, sent as prompt text. Its process lives until Emacs exits.
 
 ## Main bindings
 
@@ -113,9 +115,10 @@ emacs -Q --batch -l test/faltoo-behavior-test.el -f ert-run-tests-batch-and-exit
 emacs -Q --batch -l test/faltoo-performance-test.el -f ert-run-tests-batch-and-exit
 emacs -Q --batch -l test/faltoo-review-git-test.el -f ert-run-tests-batch-and-exit
 emacs -Q --batch -l test/faltoo-claude-test.el -f ert-run-tests-batch-and-exit
+emacs -Q --batch -l test/faltoo-agy-test.el -f ert-run-tests-batch-and-exit
 emacs -Q --batch -l test/load-smoke.el
 emacs -Q --batch -l test/byte-compile-smoke.el
-rm -f *.elc lisp/*.elc
+rm -f *.elc lisp/*.elc connectors/*.elc
 ```
 
 The real-Git suite checks index/worktree contents using installed Magit, not mocked Git success. Architecture is documented in `docs/design-decisions.md`; contributor instructions are in `AGENTS.md`.

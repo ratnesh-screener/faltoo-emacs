@@ -19,6 +19,7 @@
 (require 'faltoo-comments)
 (require 'faltoo-review)
 (require 'faltoo-claude)
+(require 'faltoo-agy)
 
 (defconst faltoo-reload-files
   '("lisp/faltoo-core.el"
@@ -33,6 +34,7 @@
     "lisp/faltoo-comments.el"
     "lisp/faltoo-review.el"
     "connectors/faltoo-claude.el"
+    "connectors/faltoo-agy.el"
     "faltoo.el")
   "Files `faltoo-reload' loads, in dependency order, relative to `faltoo-root'.")
 

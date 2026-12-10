@@ -1,4 +1,4 @@
-# Connector design (draft for review)
+# Connector design
 
 The core (transcripts, review, comments, queue, saved prompts) talks to a CLI
 only through four generic functions. Everything else about a CLI lives in its
@@ -31,7 +31,9 @@ workspace's connector, saved in `~/.emacs.d/faltoo/workspaces.eld`.
 ## Connectors
 
 - `claude`: `claude -p` stream-json, in Elisp.
-- `agy`: ACP client over `agy acp`, written from the spec.
+- `agy`: ACP client over `agy acp`, written from the spec. Loading a session
+  replays it as updates, so the updates recorded since are its history. agy
+  ignores `session/list`'s cwd filter, so Emacs filters by workspace.
 
 ## Layout
 

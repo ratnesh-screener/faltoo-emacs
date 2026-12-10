@@ -25,6 +25,7 @@
 | `faltoo-ui.el` | Faces, posframe lifecycle, shared Markdown setup, popup building blocks, input popup, streaming |
 | `faltoo-session.el` | `C-c /` menu of the connector's commands, `C-c f b` connector choice, the shared picker |
 | `connectors/faltoo-claude.el` | Claude connector over `claude -p` stream-json: process, turns, history, sessions, commands, sub-agents |
+| `connectors/faltoo-agy.el` | Antigravity connector over ACP (`agy acp`): process, prompts, replayed history, sessions, commands |
 | `faltoo-prompts.el` | Saved prompts, file references, image paste |
 | `faltoo-ask.el` | Ask and last-response popups |
 | `faltoo-comments.el` | Pending comments, overlays, navigation, batch prompts |
@@ -57,6 +58,7 @@ First write a failing, descriptive BDD-style ERT test, then fix. Prefer paramete
 | `test/faltoo-performance-test.el` | Rendering and interaction budgets |
 | `test/faltoo-review-git-test.el` | Installed Magit and markdown-mode, real Git index/worktree assertions |
 | `test/faltoo-claude-test.el` | Claude connector on installed packages: stream turns, history, sessions, commands |
+| `test/faltoo-agy-test.el` | Antigravity connector against a stand-in agy |
 | `test/load-smoke.el` | Load with dependency stubs |
 | `test/byte-compile-smoke.el` | Byte compilation |
 

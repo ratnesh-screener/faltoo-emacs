@@ -45,6 +45,33 @@
   "Return WORKSPACE's chosen connector, else `faltoo-connector'."
   (or (faltoo-workspace-setting workspace 'connector) faltoo-connector))
 
+;;; For connectors
+
+(defun faltoo-connector-read-lines (process chunk handle)
+  "Call HANDLE, in PROCESS's buffer, with each complete JSON line of CHUNK.
+Tool results arrive as single lines of megabytes, so only new text is scanned."
+  (with-current-buffer (process-buffer process)
+    (goto-char (point-max))
+    (let ((scan (point)))
+      (insert chunk)
+      (goto-char scan)
+      (while (search-forward "\n" nil t)
+        (let ((line (buffer-substring-no-properties (point-min) (1- (point)))))
+          (delete-region (point-min) (point))
+          (unless (string-blank-p line)
+            (funcall handle (json-parse-string line :object-type 'alist :array-type 'list
+                                               :null-object nil :false-object nil))))))))
+
+(defun faltoo-connector-last-turns (messages turns)
+  "Return MESSAGES from the TURNS-th last user message on, or all of them."
+  (let ((users (cl-loop for message in messages for index from 0
+                        when (equal (alist-get 'role message) "user") collect index)))
+    (if (and turns (>= (length users) turns))
+        (nthcdr (nth (- (length users) turns) users) messages)
+      messages)))
+
+;;; The interface
+
 (cl-defgeneric faltoo-connector-send (connector workspace text on-event on-done)
   "Send prompt TEXT to CONNECTOR in WORKSPACE.
 Call ON-EVENT with each event of the answer, an alist with `classes' (answer,

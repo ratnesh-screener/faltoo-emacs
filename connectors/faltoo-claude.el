@@ -247,14 +247,6 @@ SIDECHAIN selects a sub-agent's records instead of the main conversation's."
                 ("tool_use" (add "tool" (faltoo-claude--tool-summary block workspace))))))))))
     (nreverse messages)))
 
-(defun faltoo-claude--last-turns (messages turns)
-  "Return MESSAGES from the TURNS-th last user message on, or all of them."
-  (let ((users (cl-loop for message in messages for index from 0
-                        when (equal (alist-get 'role message) "user") collect index)))
-    (if (and turns (>= (length users) turns))
-        (nthcdr (nth (- (length users) turns) users) messages)
-      messages)))
-
 (defun faltoo-claude--title (file)
   "Return session FILE's resume title, or nil when it has no messages yet."
   (let (custom ai prompt)
@@ -378,19 +370,8 @@ SENT, when given, is a prompt already shown whose turn streams to its callbacks.
   (process-send-string process (concat (json-serialize message) "\n")))
 
 (defun faltoo-claude--filter (process chunk)
-  "Handle each complete JSON line of PROCESS's output.
-Tool results arrive as single lines of megabytes, so only new text is scanned."
+  (faltoo-connector-read-lines process chunk #'faltoo-claude--handle)
   (with-current-buffer (process-buffer process)
-    (goto-char (point-max))
-    (let ((scan (point)))
-      (insert chunk)
-      (goto-char scan)
-      (while (search-forward "\n" nil t)
-        (let ((line (buffer-substring-no-properties (point-min) (1- (point)))))
-          (delete-region (point-min) (point))
-          (unless (string-blank-p line)
-            (faltoo-claude--handle (json-parse-string line :object-type 'alist :array-type 'list
-                                                      :null-object nil :false-object nil))))))
     (faltoo-claude--schedule-idle-stop process)))
 
 (defun faltoo-claude--schedule-idle-stop (process)
@@ -650,7 +631,7 @@ The next prompt starts it again."
                                     (request . ((subtype . "interrupt")))))))
 
 (cl-defmethod faltoo-connector-history ((_ (eql claude)) workspace turns)
-  (faltoo-claude--last-turns
+  (faltoo-connector-last-turns
    (faltoo-claude--history
     (faltoo-claude--session-file workspace (faltoo-claude--session-id workspace)) workspace)
    turns))
