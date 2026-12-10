@@ -71,21 +71,9 @@ Chunks are batched, newest first, so fast streams redraw once per delay.")
       ("rate-limit" (puthash workspace text faltoo-last-rate-limits))
       ("error" (faltoo-request--block workspace popup-buffer (format "Error: %s" (string-trim text))
                                       'faltoo-chat-error-face))
-      ("hook-feedback" (faltoo-request--block workspace popup-buffer
-                                              (faltoo-chat--format-hook-feedback text)
-                                              'faltoo-chat-hook-feedback-face))
-      ((or "status" "tool") (faltoo-request--block workspace popup-buffer
-                                                   (faltoo-compose-tool-summary text)
+      ((or "status" "tool") (faltoo-request--block workspace popup-buffer text
                                                    'faltoo-chat-tool-face))
       ("done" (faltoo-request--flush-answer workspace)))))
-
-(defun faltoo-request-stream (args payload &optional popup-buffer on-done)
-  "Run Faltoo bridge ARGS with PAYLOAD and route stream output."
-  (faltoo-request-ensure-idle (alist-get 'workspace payload))
-  (faltoo-request--stream
-   (alist-get 'workspace payload) popup-buffer on-done
-   (lambda (on-event on-finish)
-     (faltoo-bridge-stream args payload on-event on-finish))))
 
 (defun faltoo-request--stream (workspace popup-buffer on-done start)
   "Route WORKSPACE stream output from the process START returns.
@@ -129,15 +117,8 @@ START is called with the event and completion callbacks."
   (unless (or (faltoo-workspace-submitting-p workspace)
               (faltoo-queue-paused-p workspace)
               (gethash workspace faltoo-request-claude-prompts))
-    (when-let ((entry (faltoo-queue-pop workspace)))
-      (let ((text (plist-get entry :text)))
-        (if (faltoo-bridge-claude-p workspace)
-            (faltoo-request-claude-submit workspace entry)
-          (faltoo-chat-append-message text workspace)
-          (faltoo-request-stream
-           (list "append-message")
-           (list (cons 'workspace workspace) (cons 'text text))
-           (plist-get entry :popup-buffer) (plist-get entry :on-done)))))))
+    (when-let* ((entry (faltoo-queue-pop workspace)))
+      (faltoo-request-claude-submit workspace entry))))
 
 (defun faltoo-request-claude-submit (workspace entry)
   "Show ENTRY's :text and send it to WORKSPACE's Claude daemon.
@@ -149,14 +130,6 @@ The section opens now; the turn after Claude echoes it streams into it."
      (puthash workspace (plist-put entry :callbacks (cons on-event on-done))
               faltoo-request-claude-prompts)
      (faltoo-bridge-claude-send workspace (plist-get entry :text)))))
-
-(defun faltoo-request--queue-notification (workspace text)
-  "Add background notification TEXT to WORKSPACE's submission queue."
-  (faltoo-queue-add text workspace)
-  (faltoo-request-consume-queue workspace))
-
-(remove-hook 'faltoo-bridge-queue-hook #'faltoo-request--queue-notification)
-(add-hook 'faltoo-bridge-queue-hook #'faltoo-request--queue-notification)
 
 (defun faltoo-request--claude-event (workspace process event)
   "Show Claude stream EVENT from daemon PROCESS in WORKSPACE's transcript.

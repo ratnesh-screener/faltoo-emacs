@@ -386,6 +386,16 @@ The unstaged pass maps worktree to index; the staged pass uses that same map."
     (when-let ((buffer (get-buffer (faltoo-review-buffer-name file))))
       (kill-buffer buffer))))
 
+(defun faltoo-review--unstaged-files (workspace)
+  "Return WORKSPACE's changed and untracked files, as Magit lists them."
+  (let ((default-directory workspace))
+    (unless (magit-toplevel)
+      (user-error "Not inside a Git repository"))
+    ;; Deleted files have nothing to show.
+    (seq-filter #'file-regular-p
+                (mapcar (lambda (file) (file-truename (expand-file-name file)))
+                        (delete-dups (append (magit-unstaged-files) (magit-untracked-files)))))))
+
 (defun faltoo-review-unstaged ()
   "Open unstaged files as generated full-file review buffers."
   (interactive)
@@ -394,8 +404,7 @@ The unstaged pass maps worktree to index; the staged pass uses that same map."
          ;; From a review buffer (e.g. R), stay on its file while it is unstaged.
          (current faltoo-review-source-file)
          (workspace (faltoo-reset-workspace))
-         (new-files (mapcar #'file-truename
-                            (faltoo-bridge-unstaged-files workspace)))
+         (new-files (faltoo-review--unstaged-files workspace))
          (removed-files (if (equal old-workspace workspace)
                             (cl-set-difference old-files new-files :test #'string=)
                           old-files)))

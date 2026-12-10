@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Claude Code core: the shared bridge CLI over `claude -p` stream-json."""
+"""Bridge from Emacs to Claude Code over `claude -p` stream-json."""
 from __future__ import annotations
 
 import argparse
@@ -15,7 +15,27 @@ import traceback
 from typing import Any
 from uuid import uuid4
 
-from bridge_common import _emit_payload, _last_user_turns, _stdin_payload, _workspace, run_cli
+
+def _workspace(workspace: Path) -> Path:
+    return workspace.expanduser().resolve()
+
+
+def _stdin_payload() -> dict[str, Any]:
+    payload = json.loads(sys.stdin.read() or "{}")
+    return payload if isinstance(payload, dict) else {}
+
+
+def _emit_payload(payload: dict[str, Any]) -> None:
+    print(json.dumps(payload, ensure_ascii=False), flush=True)
+
+
+def _last_user_turns(messages: list[dict[str, str]], turns: int | None) -> list[dict[str, str]]:
+    """Return MESSAGES from the TURNS-th last user message on, or all of them."""
+    if turns is None:
+        return messages
+    users = [index for index, message in enumerate(messages) if message["role"] == "user"]
+    return messages[users[-turns]:] if len(users) >= turns else messages
+
 
 CLAUDE_HOME = Path(os.environ.get("CLAUDE_CONFIG_DIR", "~/.claude")).expanduser()
 STATE_PATH = (
@@ -27,8 +47,6 @@ STATE_PATH = (
 LINE_LIMIT = 64 * 1024 * 1024
 TOOL_DETAIL_KEYS = ("description", "command", "file_path", "pattern", "path", "url", "query", "prompt", "skill")
 RATE_LIMIT_WINDOWS = {"five_hour": "5h", "seven_day": "7d"}
-# FaltooBot's prompt preview length.
-PREVIEW_LIMIT = 48
 BACKGROUND_NOTICE = "Claude continued in the background."
 # Claude echoes and stores the output of a session switch such as set_model as a user record.
 LOCAL_COMMAND_OUTPUT = re.compile(r"<local-command-stdout>(.*)</local-command-stdout>", re.S)
@@ -130,7 +148,7 @@ def _modified(path: Path) -> str:
 
 
 def _background_text(summary: str) -> str:
-    # FaltooBot's notification format, which the transcript renders as a Background Update.
+    # The transcript renders this as a Background Update heading.
     return f"# Background update\n\nsource: Claude Code\n\n## message\n{summary}"
 
 
@@ -706,33 +724,8 @@ def session_status(workspace: Path) -> int:
     return 0
 
 
-def _claude_command(path: Path) -> dict[str, str]:
-    text = path.read_text(encoding="utf-8")
-    description = ""
-    if text.startswith("---\n") and "\n---\n" in text[4:]:
-        frontmatter, text = text[4:].split("\n---\n", 1)
-        description = next(
-            (line.split(":", 1)[1].strip() for line in frontmatter.splitlines() if line.startswith("description:")),
-            "",
-        )
-    template = text.strip()
-    preview = description or " ".join(template.split())
-    return {"command": f"/{path.stem}", "preview": preview[:PREVIEW_LIMIT], "template": template, "source": "claude"}
-
-
-def slash_commands() -> int:
-    # FaltooBot's prompts need FaltooBot; import it only here.
-    from faltoo_bridge import _slash_command_payload
-
-    commands = [{**command, "source": "faltoobot"} for command in _slash_command_payload()]
-    commands += [_claude_command(path) for path in sorted((CLAUDE_HOME / "commands").glob("*.md"))]
-    print(json.dumps({"commands": commands}, ensure_ascii=False))
-    return 0
-
-
 COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "messages": lambda args: messages(args.workspace, args.limit, args.turns),
-    "unstaged-files": lambda args: unstaged_files(args.workspace),
     "reset-session": lambda args: reset_session(args.workspace),
     "name-session": lambda args: name_session(args.workspace, str(_stdin_payload().get("name") or "")),
     "list-sessions": lambda args: sessions_list(args.workspace),
@@ -742,34 +735,25 @@ COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "status": lambda args: session_status(args.workspace),
     "subagents": lambda args: subagents(args.workspace),
     "subagent-messages": lambda args: subagent_messages(args.workspace, str(_stdin_payload()["agent_id"])),
-    # Claude always runs as a persistent daemon so background tasks survive turns.
-    "websocket-enabled": lambda _args: _emit_payload({"enabled": True}) or 0,
     "daemon": lambda args: asyncio.run(
         daemon(args.workspace, args.claude, args.idle_seconds,
                [int(level) for level in args.context_warnings.split(",") if level])
     ),
     "btw": lambda args: asyncio.run(btw(args.workspace, args.claude, str(_stdin_payload()["question"]))),
-    "slash-commands": lambda _args: slash_commands(),
 }
 
 
-def unstaged_files(workspace: Path) -> int:
-    # Review's Git helper comes from FaltooBot; import it only here.
-    from faltoo_bridge import unstaged_files as faltoobot_unstaged_files
-
-    return faltoobot_unstaged_files(workspace)
-
-
 def main() -> int:
-    return run_cli(
-        "claude_bridge",
-        COMMANDS,
-        options={
-            "--claude": {"default": "claude"},
-            "--idle-seconds": {"type": float, "default": 1800},
-            "--context-warnings": {"default": ""},
-        },
-    )
+    parser = argparse.ArgumentParser(prog="claude_bridge")
+    parser.add_argument("command", choices=sorted(COMMANDS))
+    parser.add_argument("--workspace", type=Path, default=Path.cwd())
+    parser.add_argument("--limit", type=int, default=100)
+    parser.add_argument("--turns", type=int)
+    parser.add_argument("--claude", default="claude")
+    parser.add_argument("--idle-seconds", type=float, default=1800)
+    parser.add_argument("--context-warnings", default="")
+    args = parser.parse_args()
+    return COMMANDS[args.command](args)
 
 
 if __name__ == "__main__":

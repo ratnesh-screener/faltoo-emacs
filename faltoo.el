@@ -54,7 +54,6 @@
                    ("i" . faltoo-generic-chat)
                    ("j" . faltoo-queue-open)
                    ("o" . faltoo-chat-directory)
-                   ("b" . faltoo-select-faltoobot-command)
                    ("r" . faltoo-reload)
                    ("R" . faltoo-restart-daemon)
                    ("A" . faltoo-subagent)

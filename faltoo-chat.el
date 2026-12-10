@@ -92,15 +92,6 @@ Only tagged highlights: comments put their own overlays in transcripts too."
   (remove-overlays (point-min) (point-max) 'faltoo-highlight t)
   (erase-buffer))
 
-(defconst faltoo-chat--hook-feedback-separator "────────────────")
-
-(defun faltoo-chat--format-hook-feedback (text)
-  "Wrap hook feedback TEXT in its transcript separators."
-  (string-join (list faltoo-chat--hook-feedback-separator
-                     (string-trim text)
-                     faltoo-chat--hook-feedback-separator)
-               "\n"))
-
 (defun faltoo-chat--format-background-update (text)
   "Return concise transcript Markdown when TEXT is a background update."
   (let* ((text (string-trim text))
@@ -146,17 +137,12 @@ Only tagged highlights: comments put their own overlays in transcripts too."
       (setq start (point))
       (insert background "\n\n")
       (faltoo-chat--highlight-heading start 'faltoo-chat-background-face))
-     ((member role-key '("tool" "hook-feedback"))
-      (setq text (if (string= role-key "hook-feedback")
-                     (faltoo-chat--format-hook-feedback text)
-                   (faltoo-compose-tool-summary text)))
+     ((string= role-key "tool")
       (unless (or (bobp) (looking-back "\n" nil))
         (insert "\n"))
       (setq start (point))
       (insert "> " (mapconcat #'identity (split-string (string-trim-right text) "\n") "\n> ") "\n")
-      (faltoo-ui-highlight start (point) (if (string= role-key "hook-feedback")
-                                             'faltoo-chat-hook-feedback-face
-                                           'faltoo-chat-tool-face)))
+      (faltoo-ui-highlight start (point) 'faltoo-chat-tool-face))
      ((and assistant-continuation (string= role-key "assistant"))
       (unless (looking-back "\n\n" nil)
         (unless (looking-back "\n" nil)
@@ -208,7 +194,7 @@ Only tagged highlights: comments put their own overlays in transcripts too."
          ((string= role "user")
           (setq assistant-active nil)
           (faltoo-chat--insert-message message))
-         ((member role '("tool" "hook-feedback"))
+         ((string= role "tool")
           (unless assistant-active
             (faltoo-chat--insert-assistant-heading)
             (setq assistant-active t))
@@ -249,8 +235,6 @@ Only tagged highlights: comments put their own overlays in transcripts too."
 On a transcript `Agent:' line, open that sub-agent directly."
   (interactive)
   (let ((workspace (faltoo-active-workspace)))
-    (unless (faltoo-bridge-claude-p workspace)
-      (user-error "Sub-agent inspection needs the Claude core"))
     (let* ((agents (or (faltoo-bridge-subagents workspace)
                        (user-error "No sub-agents in this Claude session")))
            (at-point (save-excursion
@@ -283,7 +267,7 @@ On a transcript `Agent:' line, open that sub-agent directly."
   (or faltoo-chat-workspace (faltoo-workspace)))
 
 (defun faltoo-chat-refresh (&optional workspace)
-  "Refresh transcript from FaltooBot session."
+  "Refresh the transcript from the workspace's Claude session."
   (interactive)
   (let ((workspace (or workspace (faltoo-chat-current-workspace))))
     (pop-to-buffer (faltoo-chat-render (faltoo-bridge-messages faltoo-chat-turns workspace) workspace))))

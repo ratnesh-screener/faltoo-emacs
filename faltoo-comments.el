@@ -361,7 +361,7 @@ Prefer its worktree row: deleted rows above it carry the same line number."
   (faltoo-comments-summary-render))
 
 (defun faltoo-submit-review-comments ()
-  "Submit pending review comments to FaltooBot."
+  "Submit pending review comments as one prompt."
   (interactive)
   (let* ((workspace (faltoo-comments--workspace))
          ;; Stored newest first; the prompt keeps the order they were written.

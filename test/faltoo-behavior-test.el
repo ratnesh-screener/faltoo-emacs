@@ -104,6 +104,17 @@
 
 ;;; Workspace specs
 
+(defun faltoo-test--stream-stub (fn)
+  "Stand in for the Claude daemon: run each sent prompt's turn through FN.
+FN gets ARGS, PAYLOAD, ON-EVENT and ON-DONE, like a bridge stream, and may
+finish the turn at once or keep its callbacks for later."
+  (lambda (workspace text &optional _command)
+    (let ((callbacks (plist-get (gethash workspace faltoo-request-claude-prompts) :callbacks)))
+      ;; The turn started, as Claude's echo would have said.
+      (remhash workspace faltoo-request-claude-prompts)
+      (funcall fn '("append-message") `((workspace . ,workspace) (text . ,text))
+               (car callbacks) (cdr callbacks)))))
+
 (ert-deftest faltoo-workspace-follows-current-buffer-git-root ()
   "Scenario: Opening files from different repos switches the active Faltoo workspace."
   (faltoo-test--with-two-temp-git-files
@@ -284,26 +295,6 @@
        (with-current-buffer (find-file-noselect file-b)
          (should-not (string-match-p "answering" (faltoo-status-string))))))))
 
-(ert-deftest faltoo-status-label-names-only-the-workspace-core ()
-  "Scenario: The global status names the core, not Faltoo; the transcript mode says Faltoo."
-  (faltoo-test--with-temp-git-file
-   '("one")
-   (lambda (file-a root-a)
-     (let ((faltoo-submitting-workspaces (make-hash-table :test #'equal))
-           (faltoo-faltoobot-command "faltoobot")
-           (faltoo-local-faltoobot-command "/tmp/local-faltoochat")
-           (faltoo-faltoobot-workspace-commands (make-hash-table :test #'equal))
-           (workspace (file-name-as-directory (file-truename root-a))))
-       (faltoo-set-workspace-submitting (file-truename root-a) t)
-       (dolist (case '(("faltoobot" "\\` FaltooBot:answering\\'")
-                       ("/tmp/local-faltoochat" "\\` beta:answering\\'")
-                       (claude "\\` Claude:answering\\'")))
-         ;; Given the answering workspace uses this core.
-         (puthash workspace (car case) faltoo-faltoobot-workspace-commands)
-         ;; Then a source buffer's status names just that core.
-         (with-current-buffer (find-file-noselect file-a)
-           (should (string-match-p (cadr case) (faltoo-status-string)))))))))
-
 (ert-deftest faltoo-request-message-targets-current-buffer-workspace ()
   "Scenario: Sending from a source buffer targets that file's Git repo session."
   (faltoo-test--with-two-temp-git-files
@@ -313,13 +304,13 @@
 
        ;; When sending a message from that buffer.
        (with-current-buffer buf-b
-         (cl-letf (((symbol-function 'faltoo-bridge-stream)
-                    (lambda (_args payload _on-event on-done)
+         (cl-letf (((symbol-function 'faltoo-bridge-claude-send)
+                    (faltoo-test--stream-stub (lambda (_args payload _on-event on-done)
                       (setq captured-payload payload)
-                      (funcall on-done t))))
+                      (funcall on-done t)))))
            (faltoo-request-message "hello from repo b")))
 
-       ;; Then FaltooBot receives the second repo as workspace.
+       ;; Then the second repo is the request's workspace.
        (should (equal (alist-get 'workspace captured-payload)
                       (file-truename root-b)))))))
 
@@ -333,10 +324,10 @@
        ;; Given request timing is deterministic.
        (cl-letf (((symbol-function 'float-time)
                   (lambda () (or (pop times) 30.0)))
-                 ((symbol-function 'faltoo-bridge-stream)
-                  (lambda (_args _payload on-event on-done)
+                 ((symbol-function 'faltoo-bridge-claude-send)
+                  (faltoo-test--stream-stub (lambda (_args _payload on-event on-done)
                     (funcall on-event '((classes . "answer") (text . "timed answer")))
-                    (funcall on-done t)))
+                    (funcall on-done t))))
                  ((symbol-function 'ding) (lambda (&rest _args) nil)))
 
          ;; When the request completes.
@@ -346,22 +337,22 @@
        (with-current-buffer (faltoo-test--chat-buffer-name)
          (should (string-match-p "timed answer\n\n> Assistant took: 20.0s\n\n---\n# User" (buffer-string))))))))
 
-(ert-deftest faltoo-request-completion-records-codex-limit-in-transcript-footer ()
-  "Scenario: Codex rate-limit events are shown in the assistant footer."
+(ert-deftest faltoo-request-completion-records-rate-limit-in-transcript-footer ()
+  "Scenario: Rate-limit events are shown in the assistant footer."
   (faltoo-test--with-temp-git-file
    '("one")
    (lambda (_file _root)
      (faltoo-test--kill-chat-buffer)
      (let ((times '(10.0 30.0))
            (faltoo-last-rate-limits (make-hash-table :test #'equal)))
-       ;; Given the bridge emits the Codex remaining limit during streaming.
+       ;; Given the bridge emits the remaining limit during streaming.
        (cl-letf (((symbol-function 'float-time)
                   (lambda () (or (pop times) 30.0)))
-                 ((symbol-function 'faltoo-bridge-stream)
-                  (lambda (_args _payload on-event on-done)
+                 ((symbol-function 'faltoo-bridge-claude-send)
+                  (faltoo-test--stream-stub (lambda (_args _payload on-event on-done)
                     (funcall on-event '((classes . "rate-limit") (text . "Remaining limit: 5h = 98%")))
                     (funcall on-event '((classes . "answer") (text . "limited answer")))
-                    (funcall on-done t)))
+                    (funcall on-done t))))
                  ((symbol-function 'ding) (lambda (&rest _args) nil)))
 
          ;; When the request completes.
@@ -394,96 +385,6 @@
 
 ;;; Bridge specs
 
-(ert-deftest faltoo-bridge-python-uses-workspace-faltoobot-command ()
-  "Scenario: Bridge Python is resolved from the selected workspace command."
-  (let ((shim (make-temp-file "faltoo-command"))
-        (faltoo-faltoobot-workspace-commands (make-hash-table :test #'equal)))
-    (unwind-protect
-        (progn
-          ;; Given one workspace uses a custom Faltoo command shim.
-          (write-region "#!/custom/python\n" nil shim nil 'silent)
-          (set-file-modes shim #o755)
-          (puthash "/repo-a/" shim faltoo-faltoobot-workspace-commands)
-
-          ;; When resolving the bridge Python for that workspace.
-          ;; Then the shim's shebang Python is used.
-          (should (equal (faltoo-bridge-python "/repo-a/") "/custom/python")))
-      (delete-file shim))))
-
-(ert-deftest faltoo-select-faltoobot-command-switches-current-chat-only ()
-  "Scenario: Switching Faltoo core is scoped to the current chat workspace."
-  (let ((faltoo-release-faltoobot-command "faltoobot")
-        (faltoo-local-faltoobot-command "/tmp/local-faltoochat")
-        (faltoo-faltoobot-command "faltoobot")
-        (faltoo-faltoobot-workspace-commands (make-hash-table :test #'equal))
-        validated-command)
-    ;; Given local core is selected in one workspace.
-    (cl-letf (((symbol-function 'faltoo-active-workspace) (lambda () "/repo-a/"))
-              ((symbol-function 'completing-read)
-               (lambda (_prompt choices &rest _args) (cadr choices)))
-              ((symbol-function 'faltoo-bridge--command-executable)
-               (lambda (command) (setq validated-command command))))
-
-      ;; When switching Faltoo core.
-      (faltoo-select-faltoobot-command))
-
-    ;; Then only that workspace uses the local command.
-    (should (equal (gethash "/repo-a/" faltoo-faltoobot-workspace-commands)
-                   "/tmp/local-faltoochat"))
-    (should (equal (faltoo-bridge-command-for-workspace "/repo-b/") "faltoobot"))
-    (should (equal validated-command "/tmp/local-faltoochat"))))
-
-
-(ert-deftest faltoo-bridge-stream-uses-persistent-daemon-for-websocket-append ()
-  "Scenario: Websocket append requests go through the persistent bridge daemon."
-  (let (routed-to)
-    ;; Given FaltooBot websocket mode is enabled for the workspace.
-    (cl-letf (((symbol-function 'faltoo-bridge-websocket-enabled-p) (lambda (_workspace) t))
-              ((symbol-function 'faltoo-bridge--daemon-stream)
-               (lambda (&rest _args)
-                 (setq routed-to 'daemon)
-                 'daemon-process))
-              ((symbol-function 'faltoo-bridge--oneshot-stream)
-               (lambda (&rest _args)
-                 (setq routed-to 'oneshot)
-                 'oneshot-process))
-              ((symbol-function 'faltoo-bridge--command) (lambda (&rest _args) '("cat"))))
-
-      ;; When an append-message stream starts.
-      (should (eq (faltoo-bridge-stream
-                   '("append-message")
-                   '((workspace . "/repo/") (text . "hello"))
-                   #'ignore #'ignore)
-                  'daemon-process)))
-
-    ;; Then the long-lived daemon path is used.
-    (should (eq routed-to 'daemon))))
-
-(ert-deftest faltoo-bridge-stream-keeps-oneshot-when-websocket-disabled ()
-  "Scenario: Non-websocket append requests keep the existing one-shot bridge."
-  (let (routed-to)
-    ;; Given FaltooBot websocket mode is disabled for the workspace.
-    (cl-letf (((symbol-function 'faltoo-bridge-websocket-enabled-p) (lambda (_workspace) nil))
-              ((symbol-function 'faltoo-bridge--daemon-stream)
-               (lambda (&rest _args)
-                 (setq routed-to 'daemon)
-                 'daemon-process))
-              ((symbol-function 'faltoo-bridge--oneshot-stream)
-               (lambda (&rest _args)
-                 (setq routed-to 'oneshot)
-                 'oneshot-process)))
-
-      ;; When an append-message stream starts.
-      (should (eq (faltoo-bridge-stream
-                   '("append-message")
-                   '((workspace . "/repo/") (text . "hello"))
-                   #'ignore #'ignore)
-                  'oneshot-process)))
-
-    ;; Then the current one-shot path is used.
-    (should (eq routed-to 'oneshot))))
-
-
 (ert-deftest faltoo-bridge-daemon-complete-finishes-current-request ()
   "Scenario: Daemon complete events finish the matching Emacs request."
   (let ((process (start-process "faltoo-test-daemon" nil "cat"))
@@ -512,58 +413,6 @@
           (should (= (hash-table-count (process-get process 'faltoo-requests)) 0)))
       (when (process-live-p process)
         (delete-process process)))))
-
-(ert-deftest faltoo-bridge-claude-core-runs-claude-bridge-on-faltoobot-python ()
-  "Scenario: A Claude workspace runs the Claude bridge with FaltooBot's Python."
-  (let ((faltoo-faltoobot-workspace-commands (make-hash-table :test #'equal))
-        (faltoo-release-faltoobot-command "faltoobot")
-        (faltoo-claude-command "claude"))
-    ;; Given one workspace selected the Claude core.
-    (puthash "/repo-a/" 'claude faltoo-faltoobot-workspace-commands)
-    (cl-letf (((symbol-function 'faltoo-bridge--command-executable)
-               (lambda (command) (concat "/bin/" command)))
-              ((symbol-function 'faltoo-bridge--shebang-python)
-               (lambda (path) (concat path "-python"))))
-
-      ;; When building bridge commands for it and for another workspace.
-      ;; Then Claude gets its bridge and executable; the other keeps FaltooBot's.
-      (should (equal (faltoo-bridge--command '("messages") "/repo-a/")
-                     (list "/bin/faltoobot-python"
-                           (expand-file-name "python/claude_bridge.py" faltoo-bridge-root)
-                           "--claude" "/bin/claude" "messages")))
-      (should (equal (faltoo-bridge--command '("messages") "/repo-b/")
-                     (list "/bin/faltoobot-python" (faltoo-bridge--script) "messages"))))))
-
-(ert-deftest faltoo-select-faltoobot-command-offers-claude-core ()
-  "Scenario: The core switcher can move one workspace to Claude Code."
-  (let ((faltoo-faltoobot-command "faltoobot")
-        (faltoo-claude-command "claude")
-        (faltoo-faltoobot-workspace-commands (make-hash-table :test #'equal))
-        validated-command)
-    (cl-letf (((symbol-function 'faltoo-active-workspace) (lambda () "/repo-a/"))
-              ((symbol-function 'completing-read)
-               (lambda (_prompt choices &rest _args)
-                 (seq-find (lambda (choice) (string-prefix-p "claude" choice)) choices)))
-              ((symbol-function 'faltoo-bridge--command-executable)
-               (lambda (command) (setq validated-command command)))
-              ((symbol-function 'faltoo-bridge-stop-daemon) #'ignore))
-      (faltoo-select-faltoobot-command))
-
-    (should (eq (gethash "/repo-a/" faltoo-faltoobot-workspace-commands) 'claude))
-    (should (equal validated-command "claude"))))
-
-(ert-deftest faltoo-select-faltoobot-command-keeps-core-when-stop-is-declined ()
-  "Scenario: Declining to kill Claude background tasks leaves the workspace core unchanged."
-  (let ((faltoo-faltoobot-command 'claude)
-        (faltoo-faltoobot-workspace-commands (make-hash-table :test #'equal)))
-    (cl-letf (((symbol-function 'faltoo-active-workspace) (lambda () "/repo-a/"))
-              ((symbol-function 'completing-read)
-               (lambda (_prompt choices &rest _args) (car choices)))
-              ((symbol-function 'faltoo-bridge--command-executable) #'identity)
-              ((symbol-function 'faltoo-bridge-stop-daemon)
-               (lambda (_workspace) (user-error "Kept Claude running"))))
-      (should-error (faltoo-select-faltoobot-command) :type 'user-error))
-    (should (eq (faltoo-bridge-command-for-workspace "/repo-a/") 'claude))))
 
 (ert-deftest faltoo-restart-daemon-stops-the-current-workspace-daemon ()
   "Scenario: C-c f R restarts this workspace's daemon so new bridge code takes effect."
@@ -597,20 +446,17 @@
     (unwind-protect
         (progn
           ;; Given a Claude daemon is running a request.
-          (process-put process 'faltoo-claude t)
           (process-put process 'faltoo-requests (make-hash-table :test #'equal))
           (cl-letf (((symbol-function 'process-send-string)
                      (lambda (_process string) (setq sent string))))
 
-            ;; When cancelling the stream and its idle stop is considered.
-            (faltoo-bridge-cancel-stream process)
-            (faltoo-bridge--schedule-daemon-idle-stop "/repo/" process))
+            ;; When cancelling the stream.
+            (faltoo-bridge-cancel-stream process))
 
-          ;; Then Claude is asked to interrupt; the daemon owns its idle expiry.
+          ;; Then Claude is asked to interrupt, and the daemon lives on.
           (should (equal (json-parse-string sent :object-type 'alist)
                          '((command . "interrupt"))))
-          (should (process-live-p process))
-          (should-not (gethash "/repo/" faltoo-bridge-daemon-idle-timers)))
+          (should (process-live-p process)))
       (delete-process process))))
 
 (ert-deftest faltoo-bridge-stopping-claude-daemon-confirms-running-background-tasks ()
@@ -640,8 +486,8 @@
         (when (process-live-p process)
           (delete-process process))))))
 
-(ert-deftest faltoo-bridge-oneshot-stream-parses-lines-and-reports-failures ()
-  "Scenario: One-shot bridge processes yield one event per JSON line, then their outcome."
+(ert-deftest faltoo-bridge-btw-stream-parses-lines-and-reports-failures ()
+  "Scenario: A /btw bridge process yields one event per JSON line, then its outcome."
   (pcase-dolist (`(,script ,expected-events ,expected-ok)
                   '(;; Lines split across writes, with a blank line between.
                     ("printf '{\"a\":'; sleep 0.1; printf '1}\\n\\n{\"b\":2}\\n'"
@@ -651,28 +497,24 @@
                      (((classes . "error") (text . "boom"))) nil)))
     (let (events outcome done)
       (cl-letf (((symbol-function 'faltoo-bridge--command)
-                 (lambda (_args _workspace) (list "sh" "-c" script)))
-                ((symbol-function 'message) #'ignore))
-        (faltoo-bridge--oneshot-stream '("x") '((workspace . "/repo/"))
-                                       (lambda (event) (push event events))
-                                       (lambda (ok) (setq outcome ok done t)))
+                 (lambda (_args) (list "sh" "-c" script))))
+        (faltoo-bridge-btw "/repo/" "why?"
+                           (lambda (event) (push event events))
+                           (lambda (ok) (setq outcome ok done t)))
         (with-timeout (5 (ert-fail "bridge process never finished"))
           (while (not done) (accept-process-output nil 0.05))))
       (should (equal (nreverse events) expected-events))
       (should (eq outcome expected-ok)))))
 
-(ert-deftest faltoo-bridge-claude-session-switch-restarts-daemon ()
-  "Scenario: /reset and /resume restart only a Claude workspace's daemon."
-  (dolist (case '((claude t) ("faltoobot" nil)))
-    (let ((faltoo-faltoobot-workspace-commands (make-hash-table :test #'equal))
-          stopped)
-      (puthash "/repo/" (car case) faltoo-faltoobot-workspace-commands)
-      (cl-letf (((symbol-function 'faltoo-bridge-call-json) (lambda (&rest _args) nil))
-                ((symbol-function 'faltoo-bridge-stop-daemon)
-                 (lambda (workspace) (push workspace stopped))))
-        (faltoo-bridge-reset-session "/repo/")
-        (faltoo-bridge-resume-session "id" "/repo/"))
-      (should (equal stopped (and (cadr case) '("/repo/" "/repo/")))))))
+(ert-deftest faltoo-bridge-session-switch-restarts-daemon ()
+  "Scenario: /reset and /resume restart the workspace's daemon on the chosen session."
+  (let (stopped)
+    (cl-letf (((symbol-function 'faltoo-bridge-call-json) (lambda (&rest _args) nil))
+              ((symbol-function 'faltoo-bridge-stop-daemon)
+               (lambda (workspace) (push workspace stopped))))
+      (faltoo-bridge-reset-session "/repo/")
+      (faltoo-bridge-resume-session "id" "/repo/"))
+    (should (equal stopped '("/repo/" "/repo/")))))
 
 (ert-deftest faltoo-bridge-daemon-hands-claude-stream-events-to-the-request-layer ()
   "Scenario: Claude's prompt echoes, notifications, and turn starts reach the request layer."
@@ -896,8 +738,7 @@ Task completed."
 
 (ert-deftest faltoo-main-prefix-binds-its-commands ()
   "Scenario: The C-c f prefix reaches each top-level command."
-  (pcase-dolist (`(,key ,command) '(("b" faltoo-select-faltoobot-command)
-                                    ("i" faltoo-generic-chat)
+  (pcase-dolist (`(,key ,command) '(("i" faltoo-generic-chat)
                                     ("j" faltoo-queue-open)
                                     ("o" faltoo-chat-directory)
                                     ("q" faltoo-request-cancel)))
@@ -927,10 +768,10 @@ Task completed."
       (should reset-called)
       (should (string-empty-p (buffer-string))))))
 
-(ert-deftest faltoo-session-resume-preserves-faltoobot-session-order ()
-  "Scenario: Resume picker preserves the session order returned by FaltooBot."
+(ert-deftest faltoo-session-resume-preserves-the-bridge-session-order ()
+  "Scenario: Resume picker preserves the session order the bridge returns."
   (let (completion-labels resumed-session)
-    ;; Given FaltooBot already returns sessions in the right recency order.
+    ;; Given the bridge already returns sessions in recency order.
     (cl-letf (((symbol-function 'faltoo-active-workspace) (lambda () "/repo/"))
               ((symbol-function 'faltoo-bridge-list-sessions)
                (lambda (_workspace)
@@ -953,7 +794,7 @@ Task completed."
       ;; When opening the resume picker.
       (faltoo-session-resume))
 
-    ;; Then Emacs completion preserves FaltooBot's order instead of sorting labels itself.
+    ;; Then Emacs completion keeps that order instead of sorting labels itself.
     (should (equal completion-labels
                    '("latest - 12 Jun" "middle - 8 Jun" "older - 1 Jun")))
     (should (equal resumed-session "latest"))))
@@ -1033,7 +874,7 @@ Task completed."
       (should (equal fetched '("a2" "a2"))))))
 
 (ert-deftest faltoo-subagent-picks-by-description-with-type-and-time-annotations ()
-  "Scenario: Away from an Agent line, sub-agents are picked by description; FaltooBot is refused."
+  "Scenario: Away from an Agent line, sub-agents are picked by description."
   (let (annotations opened)
     (cl-letf (((symbol-function 'faltoo-active-workspace) (lambda () "/repo/"))
               ((symbol-function 'faltoo-bridge-claude-p) (lambda (_workspace) t))
@@ -1053,10 +894,7 @@ Task completed."
       ;; A sub-agent that has not answered yet has no model to show.
       (should (equal annotations '("  general-purpose · claude-haiku-4-5 · 5 Oct 14:00"
                                    "  Explore · 5 Oct 13:00")))
-      (should (equal opened "a1"))
-
-      (cl-letf (((symbol-function 'faltoo-bridge-claude-p) (lambda (_workspace) nil)))
-        (should-error (faltoo-subagent) :type 'user-error)))))
+      (should (equal opened "a1")))))
 
 (ert-deftest faltoo-popup-read-hands-trimmed-text-to-its-callback ()
   "Scenario: The reusable input popup submits trimmed text, refuses empty text, and cancels."
@@ -1169,12 +1007,12 @@ Task completed."
 (ert-deftest faltoo-session-status-shows-pretty-popup ()
   "Scenario: The /status command renders Faltoo status in a popup."
   (let (shown-buffer)
-    ;; Given the bridge returns FaltooChat's status text.
+    ;; Given the bridge returns status text.
     (cl-letf (((symbol-function 'faltoo-workspace) (lambda () "/repo"))
               ((symbol-function 'faltoo-bridge-status)
                (lambda (_workspace)
                  '((workspace . "/repo")
-                   (text . "Faltoobot status\n\nVersion: test\n\nSession\n• session_id=\"abc\"\n\nConfig status\n• openai_model=\"gpt\"\n\nSession usage\n• last_usage={\"input_tokens\":1}"))))
+                   (text . "Session\n• session_id=\"abc\"\n\nSession usage\n• last_usage={\"input_tokens\":1}"))))
               ((symbol-function 'faltoo-popup-show)
                (lambda (buffer &rest _args) (setq shown-buffer buffer))))
 
@@ -1186,8 +1024,6 @@ Task completed."
       (should (string-match-p "# Faltoo Status" (buffer-string)))
       (should (string-match-p "## Session" (buffer-string)))
       (should (string-match-p "- session_id=\"abc\"" (buffer-string)))
-      (should (string-match-p "## Config status" (buffer-string)))
-      (should (string-match-p "- openai_model=\"gpt\"" (buffer-string)))
       (should (string-match-p "```json" (buffer-string)))
       (should (string-match-p "\"input_tokens\": 1" (buffer-string))))))
 
@@ -1221,57 +1057,28 @@ Task completed."
   (dolist (map (list faltoo-chat-mode-map faltoo-ask-mode-map faltoo-comment-mode-map faltoo-input-mode-map))
     (should (eq (lookup-key map (kbd "C-c C-v")) #'faltoo-paste-image))))
 
-(ert-deftest faltoo-insert-prompt-template-pastes-selected-template ()
-  "Scenario: Picking a saved prompt inserts its contents, not the slash command."
-  (with-temp-buffer
-    ;; Given saved prompts are available from FaltooBot.
-    (cl-letf (((symbol-function 'faltoo-bridge-slash-commands)
-               (lambda ()
-                 '(((command . "/commit")
-                    (preview . "Write a commit")
-                    (template . "Please write a focused commit message.")))))
-              ((symbol-function 'completing-read)
-               (lambda (&rest _args) "/commit — Write a commit")))
-
-      ;; When choosing the prompt template from completion.
-      (faltoo-insert-prompt-template))
-
-    ;; Then the reusable prompt text is pasted for review/editing.
-    (should (equal (buffer-string) "Please write a focused commit message."))))
-
-(ert-deftest faltoo-insert-prompt-template-annotates-prompt-source ()
-  "Scenario: FaltooBot and Claude prompts share the picker; the source is an annotation."
-  (with-temp-buffer
-    (let (labels annotations)
-      ;; Given a FaltooBot prompt was copied into Claude's commands.
-      (cl-letf (((symbol-function 'faltoo-bridge-slash-commands)
-                 (lambda ()
-                   '(((command . "/commit") (preview . "Write a commit")
-                      (template . "FaltooBot commit") (source . "faltoobot"))
-                     ((command . "/commit") (preview . "Write a commit")
-                      (template . "Claude commit") (source . "claude"))
-                     ((command . "/review") (preview . "Review")
-                      (template . "Claude review") (source . "claude")))))
-                ((symbol-function 'completing-read)
-                 (lambda (_prompt collection &rest _args)
-                   (let ((annotate (completion-metadata-get
-                                    (completion-metadata "" collection nil)
-                                    'annotation-function)))
-                     (setq labels (all-completions "" collection)
-                           annotations (mapcar (lambda (label)
-                                                 (substring-no-properties (funcall annotate label)))
-                                               labels))
-                     (nth 1 labels)))))
-
-        ;; When picking the Claude copy.
-        (faltoo-insert-prompt-template))
-
-      ;; Then duplicates stay selectable and the chosen template is inserted.
-      (should (equal labels '("/commit — Write a commit"
-                              "/commit — Write a commit · claude"
-                              "/review — Review")))
-      (should (equal annotations '("  faltoobot" "  claude" "  claude")))
-      (should (equal (buffer-string) "Claude commit")))))
+(ert-deftest faltoo-insert-prompt-template-pastes-a-saved-prompt ()
+  "Scenario: C-c p offers the prompts in `faltoo-prompts-directory' and inserts one."
+  (let ((faltoo-prompts-directory (file-name-as-directory (make-temp-file "faltoo-prompts" t)))
+        labels)
+    (unwind-protect
+        (with-temp-buffer
+          ;; Given two saved prompts, and a hidden file that is not one.
+          (write-region "Please write a focused\ncommit message.\n" nil
+                        (expand-file-name "commit.md" faltoo-prompts-directory))
+          (write-region "Pull, then rebase.\n" nil (expand-file-name "pull.md" faltoo-prompts-directory))
+          (write-region "x" nil (expand-file-name ".DS_Store" faltoo-prompts-directory))
+          (cl-letf (((symbol-function 'completing-read)
+                     (lambda (_prompt collection &rest _args)
+                       (setq labels (all-completions "" collection))
+                       (car labels))))
+            ;; When picking the first.
+            (faltoo-insert-prompt-template))
+          ;; Then each is named by its file, previewed on one line, and inserted as written.
+          (should (equal labels '("commit — Please write a focused commit message."
+                                  "pull — Pull, then rebase.")))
+          (should (equal (buffer-string) "Please write a focused\ncommit message.")))
+      (delete-directory faltoo-prompts-directory t))))
 
 (ert-deftest faltoo-markdown-modes-enable-pretty-rendering ()
   "Scenario: Transcript and popup buffers hide Markdown noise where possible."
@@ -1380,23 +1187,6 @@ Task completed."
                          (eq (overlay-get overlay 'face) 'faltoo-chat-tool-face))
                        (overlays-at (point)))))))
 
-
-(ert-deftest faltoo-chat-render-shows-persisted-hook-feedback-with-dedicated-face ()
-  "Scenario: Persisted post-response hook feedback keeps its distinct styling after transcript refresh."
-  (let ((buf (faltoo-chat-render '(((role . "hook-feedback")
-                                    (text . "## Refactor Code hook feedback
-
-Hook notes"))))))
-    ;; Given hook feedback was loaded from messages.json.
-
-    ;; Then it is quoted and highlighted differently from regular tool blocks.
-    (with-current-buffer buf
-      (should (string-match-p "> ## Refactor Code hook feedback" (buffer-string)))
-      (goto-char (point-min))
-      (search-forward "Refactor Code")
-      (should (cl-some (lambda (overlay)
-                         (eq (overlay-get overlay 'face) 'faltoo-chat-hook-feedback-face))
-                       (overlays-at (point)))))))
 
 (ert-deftest faltoo-chat-refresh-loads-configured-number-of-turns ()
   "Scenario: Transcript refresh asks the bridge for the configured turn count."
@@ -1565,14 +1355,11 @@ Hook notes"))))))
 (ert-deftest faltoo-chat-reloaded-transcript-matches-live-response-grouping ()
   "Scenario: Reloaded responses group every event like the equivalent live stream."
   (let* ((workspace (file-name-as-directory (make-temp-file "faltoo-chat-render" t)))
-         (feedback "## Refactor Code hook feedback
-
-Keep the flow minimal.")
          live loaded)
     (unwind-protect
         (progn
-          ;; Given one live response contains visible answer, tool, and hook
-          ;; events while omitting its reasoning event.
+          ;; Given one live response contains answer and tool events while
+          ;; omitting its reasoning event.
           (with-current-buffer (faltoo-chat-render nil workspace)
             (insert "Inspect this code.
 
@@ -1592,15 +1379,10 @@ Keep the flow minimal.")
           (faltoo-request--route-event
            '((classes . "tool") (text . "Web search: relevant API")) workspace nil)
           (faltoo-request--route-event
-           '((classes . "tool")
-             (text . "load_skill
-{\"skill_name\": \"browser-use\"}"))
-           workspace nil)
-          (faltoo-request--route-event
            '((classes . "answer") (text . "The tools confirm the current flow."))
            workspace nil)
           (faltoo-request--route-event
-           `((classes . "hook-feedback") (text . ,feedback)) workspace nil)
+           '((classes . "tool") (text . "Read: a.py")) workspace nil)
           (faltoo-request--route-event
            '((classes . "answer") (text . "The implementation looks correct."))
            workspace nil)
@@ -1610,7 +1392,7 @@ Keep the flow minimal.")
             (setq live (buffer-substring-no-properties (point-min) (point-max))))
           (kill-buffer (faltoo-chat-buffer workspace))
 
-          ;; When the equivalent persisted events are loaded from messages.json.
+          ;; When the equivalent persisted events are loaded from history.
           (with-current-buffer
               (faltoo-chat-render
                `(((role . "user") (text . "Inspect this code."))
@@ -1619,12 +1401,9 @@ Keep the flow minimal.")
                   (text . "Reasoning summary: check the architecture."))
                  ((role . "tool") (class . "tool") (text . "Shell: inspect repository"))
                  ((role . "tool") (class . "tool") (text . "Web search: relevant API"))
-                 ((role . "tool") (class . "tool")
-                  (text . "load_skill
-{\"skill_name\": \"browser-use\"}"))
                  ((role . "assistant") (class . "answer")
                   (text . "The tools confirm the current flow."))
-                 ((role . "hook-feedback") (class . "hook-feedback") (text . ,feedback))
+                 ((role . "tool") (class . "tool") (text . "Read: a.py"))
                  ((role . "assistant") (class . "answer")
                   (text . "The implementation looks correct.")))
                workspace)
@@ -1938,12 +1717,12 @@ removed")
        (with-current-buffer popup (erase-buffer))
 
        ;; When a message is sent.
-       (cl-letf (((symbol-function 'faltoo-bridge-stream)
-                  (lambda (_args _payload on-event on-done)
+       (cl-letf (((symbol-function 'faltoo-bridge-claude-send)
+                  (faltoo-test--stream-stub (lambda (_args _payload on-event on-done)
                     (funcall on-event '((classes . "status") (text . "Submitted message")))
                     (funcall on-event '((classes . "answer") (text . "hello from assistant")))
                     (funcall on-event '((classes . "done") (text . "Assistant response saved.")))
-                    (funcall on-done t)))
+                    (funcall on-done t))))
                  ((symbol-function 'faltoo-bridge-messages)
                   (lambda (&optional _turns _workspace) '(((role . "assistant") (text . "hello from assistant")))))
                  ((symbol-function 'ding) (lambda (&rest _args) nil)))
@@ -1958,8 +1737,8 @@ removed")
          (should (string-match-p "hello from assistant" (buffer-string))))
        (kill-buffer popup)))))
 
-(ert-deftest faltoo-ask-stream-shows-codex-limit-before-follow-up ()
-  "Scenario: Ask popups show the latest Codex limit before the next follow-up prompt."
+(ert-deftest faltoo-ask-stream-shows-rate-limit-before-follow-up ()
+  "Scenario: Ask popups show the latest rate limit before the next follow-up prompt."
   (faltoo-test--with-temp-git-file
    '("one")
    (lambda (_file _root)
@@ -1968,11 +1747,11 @@ removed")
        (with-current-buffer popup (erase-buffer))
 
        ;; Given an Ask response receives a rate-limit event.
-       (cl-letf (((symbol-function 'faltoo-bridge-stream)
-                  (lambda (_args _payload on-event on-done)
+       (cl-letf (((symbol-function 'faltoo-bridge-claude-send)
+                  (faltoo-test--stream-stub (lambda (_args _payload on-event on-done)
                     (funcall on-event '((classes . "rate-limit") (text . "Remaining limit: 5h = 98%")))
                     (funcall on-event '((classes . "answer") (text . "popup answer")))
-                    (funcall on-done t)))
+                    (funcall on-done t))))
                  ((symbol-function 'ding) (lambda (&rest _args) nil)))
 
          ;; When the popup request completes and installs its follow-up section.
@@ -2083,7 +1862,7 @@ removed")
          (should (string-match-p "# User\n\nquestion\n\n---\n# Assistant · answering\n*\\'"
                                  (buffer-string))))
 
-       ;; When the daemon confirms it, as FaltooBot's daemon does.
+       ;; When the daemon confirms it.
        (faltoo-test--claude-event workspace process 'type "submitted")
        (with-current-buffer (faltoo-test--chat-buffer-name)
          (should (string-match-p "# Assistant · answering\n\n> Submitted message" (buffer-string))))
@@ -2191,12 +1970,10 @@ removed")
 
 (ert-deftest faltoo-bridge-claude-daemon-gets-the-context-warning-levels ()
   "Scenario: Claude daemons start with the configured context warning levels."
-  (let ((faltoo-faltoobot-workspace-commands (make-hash-table :test #'equal))
-        (faltoo-bridge-daemons (make-hash-table :test #'equal))
+  (let ((faltoo-bridge-daemons (make-hash-table :test #'equal))
         (faltoo-claude-context-warnings '(500000 750000))
         (real-make-process (symbol-function 'make-process))
         command)
-    (puthash "/repo/" 'claude faltoo-faltoobot-workspace-commands)
     (cl-letf (((symbol-function 'faltoo-bridge--command) (lambda (args &rest _) args))
               ((symbol-function 'make-process)
                (lambda (&rest plist)
@@ -2293,10 +2070,10 @@ removed")
    (lambda (_file _root)
      (faltoo-test--kill-chat-buffer)
      ;; Given the bridge will immediately stream an assistant answer.
-     (cl-letf (((symbol-function 'faltoo-bridge-stream)
-                (lambda (_args _payload on-event on-done)
+     (cl-letf (((symbol-function 'faltoo-bridge-claude-send)
+                (faltoo-test--stream-stub (lambda (_args _payload on-event on-done)
                   (funcall on-event '((classes . "answer") (text . "assistant answer")))
-                  (funcall on-done t)))
+                  (funcall on-done t))))
                ((symbol-function 'ding) (lambda (&rest _args) nil)))
 
        ;; When a source-buffer request is sent.
@@ -2443,10 +2220,10 @@ removed")
    (lambda (_file _root)
      (faltoo-test--kill-chat-buffer)
      ;; Given the bridge will immediately stream the review answer.
-     (cl-letf (((symbol-function 'faltoo-bridge-stream)
-                (lambda (_args _payload on-event on-done)
+     (cl-letf (((symbol-function 'faltoo-bridge-claude-send)
+                (faltoo-test--stream-stub (lambda (_args _payload on-event on-done)
                   (funcall on-event '((classes . "answer") (text . "review answer")))
-                  (funcall on-done t)))
+                  (funcall on-done t))))
                ((symbol-function 'ding) (lambda (&rest _args) nil)))
 
        ;; When review comments are submitted.
@@ -2455,7 +2232,7 @@ removed")
                                    :code "changed code" :text "please fix this")))
        (faltoo-submit-review-comments))
 
-     ;; Then the transcript shows the same user prompt sent to FaltooBot.
+     ;; Then the transcript shows the same user prompt sent to Claude.
      (with-current-buffer (faltoo-test--chat-buffer-name)
        (should (string-match-p "# User\n\n# Comments in code review" (buffer-string)))
        (should (string-match-p "## File name `sample.py`" (buffer-string)))
@@ -2471,9 +2248,9 @@ removed")
      (let ((faltoo-submitting-workspaces (make-hash-table :test #'equal))
            (started-workspaces nil))
        ;; Given bridge streams stay running until the test ends.
-       (cl-letf (((symbol-function 'faltoo-bridge-stream)
-                  (lambda (_args payload _on-event _on-done)
-                    (push (alist-get 'workspace payload) started-workspaces))))
+       (cl-letf (((symbol-function 'faltoo-bridge-claude-send)
+                  (faltoo-test--stream-stub (lambda (_args payload _on-event _on-done)
+                    (push (alist-get 'workspace payload) started-workspaces)))))
 
          ;; When a request starts in repo A and another starts in repo B.
          (with-current-buffer (find-file-noselect file-a)
@@ -2496,10 +2273,10 @@ removed")
            (faltoo-queue-paused-workspaces (make-hash-table :test #'equal))
            cancelled-process done)
        ;; Given a request is running for the current workspace.
-       (cl-letf (((symbol-function 'faltoo-bridge-stream)
-                  (lambda (_args _payload _on-event on-done)
+       (cl-letf (((symbol-function 'faltoo-bridge-claude-send)
+                  (faltoo-test--stream-stub (lambda (_args _payload _on-event on-done)
                     (setq done on-done)
-                    'bridge-process))
+                    'bridge-process)))
                  ((symbol-function 'faltoo-bridge-cancel-stream)
                   (lambda (process) (setq cancelled-process process))))
          (faltoo-request-message "question")
@@ -2532,11 +2309,11 @@ removed")
      (let ((faltoo-submitting-workspaces (make-hash-table :test #'equal))
            done-a done-b)
        ;; Given two repo requests are running.
-       (cl-letf (((symbol-function 'faltoo-bridge-stream)
-                  (lambda (_args payload _on-event on-done)
+       (cl-letf (((symbol-function 'faltoo-bridge-claude-send)
+                  (faltoo-test--stream-stub (lambda (_args payload _on-event on-done)
                     (if (string= (alist-get 'workspace payload) (file-truename root-a))
                         (setq done-a on-done)
-                      (setq done-b on-done))))
+                      (setq done-b on-done)))))
                  ((symbol-function 'ding) (lambda (&rest _args) nil)))
          (with-current-buffer (find-file-noselect file-a)
            (faltoo-request-message "from repo a"))
@@ -2561,22 +2338,22 @@ removed")
        (with-current-buffer popup (erase-buffer))
 
        ;; Given the bridge reports a stream error and fails the request.
-       (cl-letf (((symbol-function 'faltoo-bridge-stream)
-                  (lambda (_args _payload on-event on-done)
+       (cl-letf (((symbol-function 'faltoo-bridge-claude-send)
+                  (faltoo-test--stream-stub (lambda (_args _payload on-event on-done)
                     (funcall on-event '((classes . "error")
-                                        (text . "OpenAI websocket closed")))
-                    (funcall on-done nil))))
+                                        (text . "Claude exited")))
+                    (funcall on-done nil)))))
 
          ;; When a popup-backed request runs.
          (faltoo-request-message "question" popup))
 
        ;; Then the error is visible near code and in the transcript.
        (with-current-buffer popup
-         (should (string-match-p "> Error: OpenAI websocket closed" (buffer-string))))
+         (should (string-match-p "> Error: Claude exited" (buffer-string))))
        (with-current-buffer (faltoo-test--chat-buffer-name)
-         (should (string-match-p "> Error: OpenAI websocket closed" (buffer-string)))
+         (should (string-match-p "> Error: Claude exited" (buffer-string)))
          (goto-char (point-min))
-         (search-forward "OpenAI websocket closed")
+         (search-forward "Claude exited")
          (should (cl-some (lambda (overlay)
                             (eq (overlay-get overlay 'face) 'faltoo-chat-error-face))
                           (overlays-at (point)))))
@@ -2633,130 +2410,25 @@ removed")
 
 
 (ert-deftest faltoo-popup-stream-block-face-uses-priority-overlay ()
-  "Scenario: Live popup hook feedback face wins over Markdown quote styling."
+  "Scenario: A live popup block's face wins over Markdown quote styling."
   (let ((buf (faltoo-popup-buffer "*Faltoo Popup Hook Face Test*" #'faltoo-popup-mode)))
     (unwind-protect
         (progn
-          ;; Given a hook feedback block is appended to a live popup stream.
-          (faltoo-popup-append-stream-block buf "Hook feedback body" 'faltoo-chat-hook-feedback-face)
+          ;; Given an error block is appended to a live popup stream.
+          (faltoo-popup-append-stream-block buf "Error body" 'faltoo-chat-error-face)
 
           ;; Then the block has a high-priority face overlay, not only a text property.
           (with-current-buffer buf
             (goto-char (point-min))
-            (search-forward "Hook feedback body")
+            (search-forward "Error body")
             (let ((hook-overlay (cl-find-if
                                  (lambda (overlay)
-                                   (eq (overlay-get overlay 'face) 'faltoo-chat-hook-feedback-face))
+                                   (eq (overlay-get overlay 'face) 'faltoo-chat-error-face))
                                  (overlays-at (point)))))
               (should hook-overlay)
               (should (> (overlay-get hook-overlay 'priority) 0)))))
       (when (buffer-live-p buf)
         (kill-buffer buf)))))
-
-(ert-deftest faltoo-request-summarizes-skill-and-image-tools ()
-  "Scenario: Skill and image tools show their useful argument in one line."
-  (dolist (case '(("load_skill
-{\"skill_name\": \"browser-use\"}" "Load Skill: browser-use")
-                  ("load_image
-{\"image_path\": \"workspace-inbox-first.png\"}"
-                   "Load Image: workspace-inbox-first.png")))
-    (faltoo-test--kill-chat-buffer)
-    (faltoo-chat-start-stream "Assistant · answering")
-
-    (faltoo-request--route-event
-     `((classes . "tool") (text . ,(car case)))
-     (faltoo-workspace) nil)
-
-    (with-current-buffer (faltoo-test--chat-buffer-name)
-      (should (string-match-p (regexp-quote (cadr case)) (buffer-string)))
-      (should-not (string-match-p "skill_name\|image_path" (buffer-string))))))
-
-(ert-deftest faltoo-request-renders-only-truncated-tool-summary ()
-  "Scenario: Tool streams show FaltooChat-style summaries, not full command bodies."
-  (faltoo-test--kill-chat-buffer)
-  ;; Given a tool event contains a shell summary and hidden command body.
-  (faltoo-chat-start-stream "Assistant · answering")
-
-  ;; When the event is routed into the transcript.
-  (faltoo-request--route-event
-   '((classes . "tool")
-     (text . "**Shell:** inspect files\n\n<!-- shell-command -->\n\nsed -n '1,999p' giant-file.el"))
-   (faltoo-workspace) nil)
-
-  ;; Then only the truncated summary is shown.
-  (with-current-buffer (faltoo-test--chat-buffer-name)
-    (should (string-match-p "Shell: inspect files" (buffer-string)))
-    (should-not (string-match-p "giant-file" (buffer-string)))))
-
-
-
-(ert-deftest faltoo-request-renders-hook-feedback-class-with-dedicated-face ()
-  "Scenario: Hook feedback stream events use a distinct face without content sniffing."
-  (faltoo-test--kill-chat-buffer)
-  ;; Given a chat stream is active.
-  (faltoo-chat-start-stream "Assistant · answering")
-
-  ;; When a hook-feedback event is routed into the transcript.
-  (faltoo-request--route-event
-   '((classes . "hook-feedback") (text . "Hook feedback body"))
-   (faltoo-workspace) nil)
-
-  ;; Then it is quoted and highlighted separately from tool calls.
-  (with-current-buffer (faltoo-test--chat-buffer-name)
-    (should (string-match-p "> Hook feedback body" (buffer-string)))
-    (goto-char (point-min))
-    (search-forward "Hook feedback body")
-    (let ((hook-overlay (cl-find-if
-                         (lambda (overlay)
-                           (eq (overlay-get overlay 'face) 'faltoo-chat-hook-feedback-face))
-                         (overlays-at (point)))))
-      (should hook-overlay)
-      (should (numberp (overlay-get hook-overlay 'priority)))
-      (should (> (overlay-get hook-overlay 'priority) 0)))))
-
-(ert-deftest faltoo-request-renders-full-post-response-hook-feedback ()
-  "Scenario: Post-response hook feedback is inserted as full Markdown."
-  (faltoo-test--kill-chat-buffer)
-  ;; Given full hook feedback has more lines than normal tool summaries keep.
-  (faltoo-chat-start-stream "Assistant · answering")
-
-  ;; When the feedback is routed into the transcript.
-  (faltoo-request--route-event
-   '((classes . "hook-feedback")
-     (text . "## Refactor Code hook feedback\n\nline 1\nline 2\nline 3\nline 4\nline 5\nline 6"))
-   (faltoo-workspace) nil)
-
-  ;; Then the full Markdown is quoted, untruncated, and wrapped as its own block.
-  (with-current-buffer (faltoo-test--chat-buffer-name)
-    (should (string-match-p "> ────────────────\n> ## Refactor Code hook feedback" (buffer-string)))
-    (should (string-match-p "> line 6\n> ────────────────" (buffer-string)))
-    (goto-char (point-min))
-    (search-forward "Refactor Code")
-    (should (cl-some (lambda (overlay)
-                       (eq (overlay-get overlay 'face) 'faltoo-chat-hook-feedback-face))
-                     (overlays-at (point))))
-    (should-not (string-match-p (regexp-quote "...") (buffer-string)))))
-
-(ert-deftest faltoo-request-separates-answer-text-after-post-response-hook-feedback ()
-  "Scenario: Assistant text after post-response hook feedback starts after a blank line."
-  (faltoo-test--kill-chat-buffer)
-  ;; Given assistant text already streamed before hook feedback.
-  (faltoo-chat-start-stream "Assistant · answering")
-  (faltoo-request--route-event '((classes . "answer") (text . "Previous answer.")) (faltoo-workspace) nil)
-  (faltoo-request--flush-answer (faltoo-workspace))
-
-  ;; When hook feedback arrives and follow-up assistant text starts.
-  (faltoo-request--route-event
-   '((classes . "hook-feedback")
-     (text . "## Refactor Code hook feedback\n\nFull feedback."))
-   (faltoo-workspace) nil)
-  (faltoo-request--route-event '((classes . "answer") (text . "Hook fired and returned feedback.")) (faltoo-workspace) nil)
-  (faltoo-request--flush-answer (faltoo-workspace))
-
-  ;; Then the hook feedback is separated from both assistant sections.
-  (with-current-buffer (faltoo-test--chat-buffer-name)
-    (should (string-match-p "Previous answer\.\n\n> ────────────────\n> ## Refactor Code hook feedback" (buffer-string)))
-    (should (string-match-p "> Full feedback\.\n> ────────────────\n\nHook fired" (buffer-string)))))
 
 ;;; Reload specs
 
@@ -2909,10 +2581,10 @@ removed")
                (set-window-start window (point-min))
 
                ;; When the answer finishes streaming.
-               (cl-letf (((symbol-function 'faltoo-bridge-stream)
-                          (lambda (_args _payload on-event on-done)
+               (cl-letf (((symbol-function 'faltoo-bridge-claude-send)
+                          (faltoo-test--stream-stub (lambda (_args _payload on-event on-done)
                             (funcall on-event '((classes . "answer") (text . "\nnew answer")))
-                            (funcall on-done t)))
+                            (funcall on-done t))))
                          ((symbol-function 'ding) (lambda (&rest _args) nil)))
                  (faltoo-request-message "question" popup))
 
@@ -3528,7 +3200,7 @@ hello
           ;; Given the review command starts from a transcript buffer.
           (faltoo-chat-mode)
           (cl-letf (((symbol-function 'faltoo-reset-workspace) (lambda () "/repo/"))
-                    ((symbol-function 'faltoo-bridge-unstaged-files)
+                    ((symbol-function 'faltoo-review--unstaged-files)
                      (lambda (_workspace) '("/repo/sample.py")))
                     ((symbol-function 'file-truename) #'identity)
                     ((symbol-function 'faltoo-review-buffer) (lambda (_file) review-buffer))
@@ -4036,7 +3708,7 @@ old three
          comment-workspaces)
     (unwind-protect
         (cl-letf (((symbol-function 'faltoo-reset-workspace) (lambda () "/new/"))
-                  ((symbol-function 'faltoo-bridge-unstaged-files) (lambda (_workspace) (list new-file)))
+                  ((symbol-function 'faltoo-review--unstaged-files) (lambda (_workspace) (list new-file)))
                   ((symbol-function 'file-truename) #'identity)
                   ((symbol-function 'faltoo-review-buffer-name)
                    (lambda (file) (format "*Faltoo Review: %s*" (file-name-nondirectory file))))
@@ -4065,7 +3737,7 @@ old three
   (let ((review-buffer (get-buffer-create "*Faltoo Review Test*")) refreshed)
     (unwind-protect
         (cl-letf (((symbol-function 'faltoo-reset-workspace) (lambda () "/repo/"))
-                  ((symbol-function 'faltoo-bridge-unstaged-files)
+                  ((symbol-function 'faltoo-review--unstaged-files)
                    (lambda (_workspace) '("/repo/sample.py")))
                   ((symbol-function 'file-truename) #'identity)
                   ((symbol-function 'faltoo-review-refresh-all) (lambda () (setq refreshed t)))
@@ -4387,11 +4059,11 @@ old three
            (faltoo-queue-paused-workspaces (make-hash-table :test #'equal))
            calls completions)
        (faltoo-test--kill-chat-buffer)
-       (cl-letf (((symbol-function 'faltoo-bridge-stream)
-                  (lambda (_args payload _on-event on-done)
+       (cl-letf (((symbol-function 'faltoo-bridge-claude-send)
+                  (faltoo-test--stream-stub (lambda (_args payload _on-event on-done)
                     (setq calls (append calls (list (alist-get 'text payload)))
                           completions (append completions (list on-done)))
-                    'bridge-process))
+                    'bridge-process)))
                  ((symbol-function 'faltoo-reload-workspace-buffers) #'ignore)
                  ((symbol-function 'ding) #'ignore))
          (faltoo-request-message "first" nil nil nil root)
@@ -4445,24 +4117,6 @@ old three
           (should-not (overlay-buffer overlay))
           (with-current-buffer (faltoo-queue-buffer root)
             (should (string-match-p "rename this" (buffer-string)))))
-      (faltoo-set-workspace-submitting root nil)
-      (when-let ((buffer (get-buffer (faltoo-queue-buffer-name-for root))))
-        (with-current-buffer buffer (erase-buffer))
-        (kill-buffer buffer))
-      (delete-directory root t))))
-
-(ert-deftest faltoo-daemon-notification-enters-workspace-queue ()
-  "Scenario: Background notifications use the same queue as manual prompts."
-  (let* ((root (file-name-as-directory (make-temp-file "faltoo-notify-queue" t)))
-         (faltoo-submitting-workspaces (make-hash-table :test #'equal))
-         (faltoo-queue-paused-workspaces (make-hash-table :test #'equal)))
-    (unwind-protect
-        (progn
-          (faltoo-set-workspace-submitting root t)
-          (run-hook-with-args 'faltoo-bridge-queue-hook root "# Background update\n\nDone")
-          (should (= (faltoo-queue-count root) 1))
-          (with-current-buffer (faltoo-queue-buffer root)
-            (should (string-match-p "Background update" (buffer-string)))))
       (faltoo-set-workspace-submitting root nil)
       (when-let ((buffer (get-buffer (faltoo-queue-buffer-name-for root))))
         (with-current-buffer buffer (erase-buffer))

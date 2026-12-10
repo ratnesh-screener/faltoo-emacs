@@ -10,26 +10,6 @@
 
 (declare-function faltoo-chat-refresh "faltoo-chat")
 
-(defun faltoo-compose-tool-summary (text)
-  "Return the compact transcript summary for tool TEXT."
-  (let* ((summary (string-trim
-                   (replace-regexp-in-string
-                    "\\*\\*" ""
-                    (car (split-string text "\n\n<!-- shell-command -->\n\n" t)))))
-         (lines (split-string summary "\n"))
-         (spec (pcase (car lines)
-                 ("load_skill" '("Load Skill" skill_name))
-                 ("load_image" '("Load Image" image_path)))))
-    (cond
-     (spec
-      (format "%s: %s" (car spec)
-              (alist-get (cadr spec)
-                         (json-parse-string (string-join (cdr lines) "\n")
-                                            :object-type 'alist))))
-     ((> (length lines) 5)
-      (string-join (append (cl-subseq lines 0 4) '("...")) "\n"))
-     (t summary))))
-
 (defun faltoo-compose-insert-title (title)
   "Insert Markdown popup TITLE."
   (insert "# " title "\n"))
@@ -167,8 +147,7 @@ empty text is refused unless ALLOW-EMPTY."
   "Steer the running Claude answer; Claude takes the text at its next step."
   (interactive)
   (let ((workspace (faltoo-active-workspace)))
-    (unless (and (faltoo-bridge-claude-p workspace)
-                 (gethash workspace faltoo-request-processes))
+    (unless (gethash workspace faltoo-request-processes)
       (user-error "No running Claude answer to steer"))
     (faltoo-popup-read
      "Steer the running answer" workspace
@@ -186,8 +165,6 @@ empty text is refused unless ALLOW-EMPTY."
   "Compact the Claude conversation; an optional focus says what the summary keeps."
   (interactive)
   (let ((workspace (faltoo-active-workspace)))
-    (unless (faltoo-bridge-claude-p workspace)
-      (user-error "Compacting needs the Claude core"))
     (when (faltoo-workspace-submitting-p workspace)
       (user-error "Wait for the running answer to finish"))
     (faltoo-popup-read
@@ -198,8 +175,6 @@ empty text is refused unless ALLOW-EMPTY."
 
 (defun faltoo-session--claude-models (workspace)
   "Return Claude's models for WORKSPACE with the current model and effort."
-  (unless (faltoo-bridge-claude-p workspace)
-    (user-error "Models and effort need the Claude core"))
   (faltoo-bridge-claude-request workspace "models"))
 
 (defun faltoo-session-model ()
@@ -248,8 +223,6 @@ empty text is refused unless ALLOW-EMPTY."
 The answer streams into a reusable buffer shown without taking focus."
   (interactive)
   (let ((workspace (faltoo-active-workspace)))
-    (unless (faltoo-bridge-claude-p workspace)
-      (user-error "Side questions need the Claude core"))
     (faltoo-popup-read "Side question" workspace
                        (lambda (question) (faltoo-session--btw-ask workspace question)))))
 
@@ -276,8 +249,7 @@ The answer streams into a reusable buffer shown without taking focus."
            (pcase (or (alist-get 'classes event) (alist-get 'type event))
              ("answer" (faltoo-popup-append-stream buf text))
              ((or "tool" "status")
-              (faltoo-popup-append-stream-block buf (faltoo-compose-tool-summary text)
-                                                'faltoo-chat-tool-face))
+              (faltoo-popup-append-stream-block buf text 'faltoo-chat-tool-face))
              ("error"
               (faltoo-popup-append-stream-block buf (format "Error: %s" (string-trim text))
                                                 'faltoo-chat-error-face))))))
@@ -303,8 +275,7 @@ The answer streams into a reusable buffer shown without taking focus."
    (lambda (line)
      (cond
       ((string-empty-p line) "")
-      ((string= line "Faltoobot status") "")
-      ((member line '("Session" "Config status" "Session usage"))
+      ((member line '("Session" "Session usage"))
        (format "---\n## %s" line))
       ((string-prefix-p "• last_usage=" line)
        (concat "- last_usage:\n```json\n"
@@ -377,21 +348,31 @@ Claude reads images from paths in the prompt."
       (user-error "No PNG image on the clipboard"))
     (insert "`" (make-temp-file "faltoo-image-" nil ".png" png) "`")))
 
+(defcustom faltoo-prompts-directory (locate-user-emacs-file "faltoo/prompts/")
+  "Directory of saved prompts for \\[faltoo-insert-prompt-template], one file each.
+They belong to no CLI; each file's name is the prompt's name."
+  :type 'directory
+  :group 'faltoo)
+
 (defun faltoo-insert-prompt-template ()
-  "Insert the selected saved Faltoo prompt template."
+  "Insert a saved prompt from `faltoo-prompts-directory' for editing."
   (interactive)
-  (let ((command (faltoo-session-pick
-                  "Command: " (faltoo-bridge-slash-commands)
-                  (lambda (command)
-                    (let ((preview (or (alist-get 'preview command) "")))
-                      (if (string-empty-p preview)
-                          (alist-get 'command command)
-                        (format "%s — %s" (alist-get 'command command) preview))))
-                  (lambda (command) (concat "  " (alist-get 'source command)))
-                  ;; A prompt copied between sources stays selectable.
-                  (lambda (command) (alist-get 'source command)))))
-    (insert (or (alist-get 'template command)
-                (alist-get 'command command)))))
+  (let* ((files (or (and (file-directory-p faltoo-prompts-directory)
+                         (directory-files faltoo-prompts-directory t "\\`[^.]"))
+                    (user-error "No saved prompts in %s" faltoo-prompts-directory)))
+         (prompts (mapcar (lambda (file)
+                            (cons (file-name-base file)
+                                  (string-trim (with-temp-buffer
+                                                 (insert-file-contents file)
+                                                 (buffer-string)))))
+                          files)))
+    (insert (cdr (faltoo-session-pick
+                  "Prompt: " prompts
+                  (lambda (prompt)
+                    (format "%s — %s" (car prompt)
+                            (truncate-string-to-width (string-join (split-string (cdr prompt)) " ")
+                                                      48 nil nil "…")))
+                  #'ignore)))))
 
 (provide 'faltoo-compose)
 ;;; faltoo-compose.el ends here

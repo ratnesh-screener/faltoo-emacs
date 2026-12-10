@@ -4,7 +4,7 @@ Authoritative behavior reference. README covers usage; AGENTS covers code owners
 
 ## Direction
 
-Faltoo is a code-first Emacs client for FaltooBot and Claude Code, inspired by `faltoo.nvim`. Borrow plain-buffer interaction from gptel, not its provider architecture: the selected core (FaltooBot or Claude Code) owns sessions, tools, configuration, and history.
+Faltoo is a code-first Emacs client for Claude Code, inspired by `faltoo.nvim`. Borrow plain-buffer interaction from gptel, not its provider architecture: Claude Code owns sessions, tools, configuration, and history.
 
 Use normal Emacs buffers, local modes, completion, overlays, and process filters. The global mode installs the command prefix only. Do not wrap the TUI, convert Markdown to Org, or build broad compatibility layers. Target this user's Emacs 30.2 setup with Magit, posframe, and markdown-mode.
 
@@ -12,22 +12,18 @@ Use normal Emacs buffers, local modes, completion, overlays, and process filters
 
 - Use the current buffer's Git root; outside Git, inform once and use its folder. Directory selection opens that workspace without first visiting a file.
 - Generic chat is anchored at `faltoo-generic-chat-directory`, not the current source repo.
-- Transcripts and popups retain their workspace in `default-directory`. Running requests, queues, comments, and core overrides are scoped by workspace.
-- Resolve Python from the selected FaltooBot command's shebang. Run our bridge with that interpreter and import FaltooBot directly; do not scrape CLI/TUI output.
-- Release/local/custom core selection affects one workspace. The global status names only the core (`FaltooBot`, local `beta`, or `Claude`); the transcript's mode name already says Faltoo. Switching core clears capability caching and stops that workspace daemon; plugin reload does not.
-- Websocket configuration selects a persistent bridge daemon per workspace. JSONL requests/events carry request IDs and terminal completion events. FaltooBot owns websocket and hook behavior through its public streaming entrypoint.
-- FaltooBot daemons poll notifications and expire after 30 idle minutes. Cancellation stops only the current workspace process. Other workspaces continue independently. `C-c f R` stops the current workspace's daemon so the next prompt starts one with fresh bridge code.
-- Other bridge calls use one-shot processes. Queue and notification support need only work with websocket-enabled workspaces.
+- Transcripts and popups retain their workspace in `default-directory`. Running requests, queues, and comments are scoped by workspace.
+- The bridge runs on `faltoo-python-command` with only the standard library, started from the plugin folder so a pyenv shim does not pick a project's older Python. Cancellation affects only the current workspace; other workspaces continue independently. `C-c f R` stops the current workspace's daemon so the next prompt starts one with fresh bridge code.
 
 ## Claude Code core
 
-- `claude_bridge.py` keeps `faltoo_bridge.py`'s commands and turn events (answer, tool, done, complete); only its daemon's prompt, notification, and turn announcements are Claude-specific, handled in the request layer. It runs on the released FaltooBot's Python and reuses its saved prompts and Git helpers, importing FaltooBot only for those: helpers both bridges share live in FaltooBot-free `bridge_common.py`, because importing FaltooBot costs about 0.4 s per call. Do not scrape the TUI: drive `claude -p` with stream-json input and output.
-- One long-lived `claude` child per workspace daemon. Background tasks live inside it, so cancel sends a stream-json interrupt instead of killing it, and the daemon owns its idle expiry, waiting for running background tasks. Background updates come from Claude itself; the Claude daemon does not poll FaltooBot notifications.
-- Claude workspaces are stream-shaped: the bridge translates Claude's turns without tracking requests. Emacs keeps its editable queue but has one prompt in flight, sent when no turn is open. As for FaltooBot, submitting shows the `User` block and opens the answering section; the turn after Claude echoes that prompt streams into it, its popup, and its callback. A turn Claude starts before that echo also streams into the open section (rare; accepted). Otherwise each turn opens one Assistant section. A turn starting without a prompt echo was started by Claude, e.g. after a background task finished, and is headed by a `Background Update`. A notification folded into a running turn is an inline line, live and in history; a prompt taken mid-turn ends that turn. If the daemon exits with a prompt in flight, the prompt returns to the paused queue; if Claude or the bridge's reader fails, the daemon exits so Emacs reports it instead of answering forever.
+- `claude_bridge.py` translates Claude's stream into turn events (answer, tool, status, done, complete) plus prompt, notification, and turn announcements, handled in the request layer. Do not scrape the TUI: drive `claude -p` with stream-json input and output.
+- One long-lived `claude` child per workspace daemon. Background tasks live inside it, so cancel sends a stream-json interrupt instead of killing it, and the daemon owns its idle expiry, waiting for running background tasks. Background updates come from Claude itself.
+- Claude workspaces are stream-shaped: the bridge translates Claude's turns without tracking requests. Emacs keeps its editable queue but has one prompt in flight, sent when no turn is open. Submitting shows the `User` block and opens the answering section; the turn after Claude echoes that prompt streams into it, its popup, and its callback. A turn Claude starts before that echo also streams into the open section (rare; accepted). Otherwise each turn opens one Assistant section. A turn starting without a prompt echo was started by Claude, e.g. after a background task finished, and is headed by a `Background Update`. A notification folded into a running turn is an inline line, live and in history; a prompt taken mid-turn ends that turn. If the daemon exits with a prompt in flight, the prompt returns to the paused queue; if Claude or the bridge's reader fails, the daemon exits so Emacs reports it instead of answering forever.
 - Claude's session files are canonical history. The bridge remembers the selected session per workspace and otherwise continues Claude's most recent session for that directory. Runs use `bypassPermissions` until Emacs has a permission prompt.
 - `/reset`, `/resume`, and `/name` work on Claude's files: names are appended `custom-title` records, so Emacs and the CLI's `/resume` share them. Labels prefer the custom title, then Claude's AI title, then the first prompt. A session cannot be named before its first message because Claude can neither resume nor reuse an id whose file has no conversation. `/status` shows the session, model, context size, and last usage from the session file; it omits cost because Claude writes it only when a process exits.
-- `/reset`, `/resume`, and core switches stop the workspace's Claude daemon so the next message starts the selected session. When background tasks are running, stopping asks first; declining changes nothing.
-- `C-c p` lists FaltooBot's saved prompts, then `~/.claude/commands/*.md` (frontmatter stripped), with the source as a completion annotation.
+- `/reset` and `/resume` stop the workspace's daemon so the next message starts the selected session. When background tasks are running, stopping asks first; declining changes nothing.
+- `C-c p` lists the files in `faltoo-prompts-directory`, named by file. Saved prompts belong to no CLI, so they live in Emacs's directory, not `~/.claude/commands`.
 - Tool summaries show repo files relative to the workspace and other paths in full.
 - The bridge tracks context from each response's usage and, at the end of a turn, warns once per level in `faltoo-claude-context-warnings`; a compaction resets the levels. Claude's own auto-compaction (about 967k on 1M models) stays on as the safety net; headless mode does auto-compact.
 - `/compact` runs only when idle, as a request through the shared Claude submit path, sent as the typed slash command `/compact focus` like any other. Claude neither echoes it nor answers in text, so the bridge opens its turn at the `compact_boundary` (or a failed result) and shows `Conversation compacted: before → after tokens`; automatic compactions are the same line inside a turn. History stays as Claude stores it: the compaction marker as a line, the `/compact` command as its stored record, its `Compacted` stdout as a quoted line, and the long summary hidden.
@@ -37,11 +33,9 @@ Use normal Emacs buffers, local modes, completion, overlays, and process filters
 
 ## Queue
 
-One editable Markdown buffer per workspace stores page-separated entries. Manual prompts, finalized comment batches, and notifications all use it; there is no parallel text queue model.
+One editable Markdown buffer per workspace stores page-separated entries. Manual prompts and finalized comment batches both use it; there is no parallel text queue model.
 
 Opening it does not pause it. An explicit command pauses consumption; resume starts FIFO consumption when idle. Each consumed entry leaves the queue, enters the transcript, and starts one request. Successful completion starts the next entry; cancellation or failure pauses the queue.
-
-FaltooBot notification claim/ack/requeue remains in Python. Emacs queues formatted notification text. Display uses a `Background Update` heading and quoted metadata, omitting the protocol's `## message` wrapper; FaltooBot still receives the original prompt.
 
 ## Ask and comments
 
@@ -65,9 +59,9 @@ Use shared Markdown styling in transcript and popups: hidden markup and native c
 
 Keep one assistant section per response, labeled `answering` while active. Loaded history should match live rendering; reasoning summaries stay hidden. User/assistant headings share the same line background but distinct text colors; background updates have their own heading color.
 
-Tool summaries are consecutive blockquote lines, without individual headings. Separate prose from tool groups with blank lines. Hook feedback is complete quoted Markdown with short separators above/below and its own muted face; route live hooks by event metadata. Persisted hook identification still uses the upstream feedback prefix until upstream stores metadata.
+Tool summaries are consecutive blockquote lines, without individual headings. Separate prose from tool groups with blank lines.
 
-Horizontal rules separate turns. Completed answers append elapsed time and any streamed rate limits (Codex quota or Claude's 5h/7d limits) to a quoted footer; they do not require another LLM call. Errors appear in the transcript.
+Horizontal rules separate turns. Completed answers append elapsed time and Claude's streamed 5h/7d rate limits to a quoted footer; they do not require another LLM call. Errors appear in the transcript.
 
 Completion reloads only unmodified source buffers in that workspace. Leave unsaved edits to Emacs conflict handling. Do not refresh generated reviews automatically.
 

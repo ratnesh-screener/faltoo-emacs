@@ -117,22 +117,12 @@ The result is (BEG END START-LINE END-LINE CODE)."
         (match-string 1 name)
       "text")))
 
-(declare-function faltoo-bridge-command-for-workspace "faltoo-bridge")
 (declare-function faltoo-queue-count "faltoo-queue")
 (declare-function faltoo-queue-paused-p "faltoo-queue")
 (declare-function faltoo-comments-count "faltoo-comments")
-(defvar faltoo-local-faltoobot-command)
 (defvar faltoo-queue-paused-workspaces)
 (defvar faltoo-comments)
 (defvar faltoo-chat-workspace)
-
-(defun faltoo-status--label (workspace)
-  "Return the mode-line label for WORKSPACE's core."
-  (let ((command (faltoo-bridge-command-for-workspace workspace)))
-    ;; The transcript's mode name already says Faltoo; name only the core.
-    (cond ((eq command 'claude) "Claude")
-          ((equal command faltoo-local-faltoobot-command) "beta")
-          (t "FaltooBot"))))
 
 (defvar-local faltoo--status-workspace nil
   "This buffer's (DIRECTORY . WORKSPACE), so redisplay need not search the disk.")
@@ -161,7 +151,7 @@ The result is (BEG END START-LINE END-LINE CODE)."
                                 (and (> comments 0)
                                      (format "%d comment%s" comments (if (= comments 1) "" "s")))))))
     (if parts
-        (concat " " (faltoo-status--label workspace) ":" (string-join parts " · "))
+        (concat " Claude:" (string-join parts " · "))
       "")))
 
 (unless (member '(:eval (faltoo-status-string)) global-mode-string)

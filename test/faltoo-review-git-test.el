@@ -397,12 +397,7 @@
      ;; The helper's temp paths are not canonical; review's own are.
      (setq faltoo-review-files (list (file-truename file))
            faltoo-review-workspace (file-truename faltoo-review-workspace))
-     (cl-letf (((symbol-function 'faltoo-bridge-unstaged-files)
-                (lambda (workspace)
-                  (let ((default-directory workspace))
-                    (mapcar #'expand-file-name
-                            (magit-git-items "ls-files" "-z" "--modified" "--others"
-                                             "--exclude-standard"))))))
+     (progn
        ;; Given a review of one file, and a new file written since.
        (should (string-match-p "Faltoo\\[1/1\\]" (eval (cadr header-line-format))))
        (write-region "new\n" nil (expand-file-name "new.txt") nil 'silent)

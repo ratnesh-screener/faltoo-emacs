@@ -16,10 +16,8 @@
 |---|---|
 | `faltoo.el` | Entrypoint, command map, reload |
 | `faltoo-core.el` | Workspace state, source context, status, source reload |
-| `faltoo-bridge.el` | Python processes, JSON/JSONL transport, core selection |
-| `python/faltoo_bridge.py` | FaltooBot imports, sessions, stream events, notification polling |
-| `python/bridge_common.py` | FaltooBot-free helpers shared by both bridges: CLI, JSON I/O, previews |
-| `python/claude_bridge.py` | Claude Code core: bridge CLI over `claude -p` stream-json, turn translation, sessions |
+| `faltoo-bridge.el` | Python bridge processes, daemon per workspace, JSONL transport |
+| `python/claude_bridge.py` | Bridge CLI over `claude -p` stream-json: turn translation, history, sessions |
 | `faltoo-request.el` | Shared request and stream routing |
 | `faltoo-chat.el` | Workspace transcripts, history rendering, sub-agent views |
 | `faltoo-queue.el` | Editable workspace FIFO and consumption |
@@ -44,8 +42,7 @@ Shared UI belongs in UI/compose; shared stream behavior belongs in request. Do n
 - Git actions rebuild review state from the index/worktree. Never toggle staged flags or apply stored zero-context patches. Magit hunks use three context lines.
 - Review refresh is explicit or follows Git actions, not assistant completion. Completion reloads only unmodified source buffers in that workspace.
 - Queue text is its storage. Consumption appends user turns; finalizing comments clears their objects/overlays. Opening the queue does not pause it.
-- Queue/notification support targets websocket workspaces only. Claim/ack/requeue stays in Python.
-- Reload must not stop running bridge daemons. Switching a workspace's core does stop its daemon.
+- Reload must not stop running bridge daemons.
 - Let Markdown mode fontify normally. Do not force synchronous fontification or move the reader while appending streams.
 - Never auto-stage assistant edits.
 
