@@ -291,7 +291,7 @@ Only tagged highlights: comments put their own overlays in transcripts too."
 
 (defun faltoo-chat-clear-user-prompt (&optional workspace)
   "Remove WORKSPACE's current editable transcript prompt."
-  (when-let ((buffer (get-buffer (faltoo-chat-buffer-name-for
+  (when-let* ((buffer (get-buffer (faltoo-chat-buffer-name-for
                                   (or workspace (faltoo-workspace))))))
     (with-current-buffer buffer
       (when (markerp faltoo-chat-prompt-heading-marker)

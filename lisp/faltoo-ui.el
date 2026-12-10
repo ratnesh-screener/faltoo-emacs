@@ -18,27 +18,33 @@
 
 (defface faltoo-popup-meta-face
   '((t :inherit font-lock-comment-face))
-  "Face for Faltoo popup metadata.")
+  "Face for Faltoo popup metadata."
+  :group 'faltoo)
 
 (defface faltoo-popup-code-face
   '((t :inherit fixed-pitch))
-  "Face for Faltoo popup code context.")
+  "Face for Faltoo popup code context."
+  :group 'faltoo)
 
 (defface faltoo-review-comment-face
   '((t :extend t :background "#3a2f00"))
-  "Face for pending Faltoo review comment lines.")
+  "Face for pending Faltoo review comment lines."
+  :group 'faltoo)
 
 (defface faltoo-chat-user-face
   '((t :inherit (font-lock-builtin-face region) :weight bold :extend t))
-  "Theme-aware highlighted face for user headings in the transcript.")
+  "Theme-aware highlighted face for user headings in the transcript."
+  :group 'faltoo)
 
 (defface faltoo-chat-assistant-face
   '((t :inherit (success region) :weight bold :extend t))
-  "Theme-aware highlighted face for assistant headings in the transcript.")
+  "Theme-aware highlighted face for assistant headings in the transcript."
+  :group 'faltoo)
 
 (defface faltoo-chat-background-face
   '((t :inherit warning :weight bold))
-  "Theme-aware face for background-update headings in the transcript.")
+  "Theme-aware face for background-update headings in the transcript."
+  :group 'faltoo)
 
 (defun faltoo-chat-apply-theme-faces (&rest _)
   "Keep transcript heading colors visible over Markdown heading faces."
@@ -60,11 +66,13 @@
 
 (defface faltoo-chat-tool-face
   '((t :inherit font-lock-comment-face))
-  "Theme-aware face for truncated tool blocks in the Faltoo transcript.")
+  "Theme-aware face for truncated tool blocks in the Faltoo transcript."
+  :group 'faltoo)
 
 (defface faltoo-chat-error-face
   '((t :inherit error))
-  "Theme-aware face for Faltoo stream errors in the transcript.")
+  "Theme-aware face for Faltoo stream errors in the transcript."
+  :group 'faltoo)
 
 ;;; Popups
 

@@ -382,7 +382,7 @@ The unstaged pass maps worktree to index; the staged pass uses that same map."
       (setf (faltoo-comment-source-buffer comment)
             (find-file-noselect (faltoo-comment-path comment)))))
   (dolist (file files)
-    (when-let ((buffer (get-buffer (faltoo-review-buffer-name file))))
+    (when-let* ((buffer (get-buffer (faltoo-review-buffer-name file))))
       (kill-buffer buffer))))
 
 (defun faltoo-review--unstaged-files (workspace)
@@ -472,7 +472,7 @@ The unstaged pass maps worktree to index; the staged pass uses that same map."
 (defun faltoo-review-refresh-all ()
   "Regenerate every loaded buffer in the current review set."
   (dolist (file faltoo-review-files)
-    (when-let ((buf (get-buffer (faltoo-review-buffer-name file))))
+    (when-let* ((buf (get-buffer (faltoo-review-buffer-name file))))
       (with-current-buffer buf
         (faltoo-review-refresh-buffer))))
   (magit-refresh)
@@ -585,7 +585,7 @@ Magit builds region patches from the full hunks, so context stays intact."
 (defun faltoo-magit-status ()
   "Open Magit status for the Faltoo workspace."
   (interactive)
-  (magit-status (faltoo-workspace)))
+  (magit-status-setup-buffer (faltoo-workspace)))
 
 (defun faltoo-magit-diff-current-file ()
   "Open Magit diff for the reviewed source file."

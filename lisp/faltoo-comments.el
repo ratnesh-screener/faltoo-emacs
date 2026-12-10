@@ -116,7 +116,7 @@ Prefer its worktree row: deleted rows above it carry the same line number."
 
 (defun faltoo-comments--mark (comment)
   (when (> (faltoo-comment-start comment) 0)
-    (when-let ((buf (faltoo-comments--source-buffer comment)))
+    (when-let* ((buf (faltoo-comments--source-buffer comment)))
       (with-current-buffer buf
         (save-excursion
           (let ((beg (faltoo-comments--position comment nil)))
@@ -268,7 +268,7 @@ Prefer its worktree row: deleted rows above it carry the same line number."
       (let ((inhibit-read-only t))
         (erase-buffer)
         (insert "Pending Faltoo comments\n\n")
-        (if-let ((comments (faltoo-comments--list workspace)))
+        (if-let* ((comments (faltoo-comments--list workspace)))
             (dolist (comment (reverse comments))
               (let ((start (point)))
                 (insert (format "%s:%s\n"

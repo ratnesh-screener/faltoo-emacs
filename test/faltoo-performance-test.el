@@ -28,7 +28,7 @@
                     ((symbol-function 'magit-bare-repo-p) (lambda () nil))
                     ((symbol-function 'faltoo-test--patch) (lambda (&rest _) "")))
             (funcall body file root)))
-      (when-let ((review (get-buffer (faltoo-review-buffer-name file))))
+      (when-let* ((review (get-buffer (faltoo-review-buffer-name file))))
         (kill-buffer review))
       (when (get-file-buffer file) (kill-buffer (get-file-buffer file)))
       (delete-directory root t))))

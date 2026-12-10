@@ -295,7 +295,7 @@ Task completed."
                      (lambda (overlay)
                        (eq (overlay-get overlay 'face) 'faltoo-chat-background-face))
                      (overlays-at (point))))))
-      (when-let ((buffer (get-buffer (faltoo-chat-buffer-name-for root))))
+      (when-let* ((buffer (get-buffer (faltoo-chat-buffer-name-for root))))
         (kill-buffer buffer))
       (delete-directory root t))))
 

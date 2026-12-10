@@ -45,7 +45,7 @@ asks for it on every redisplay."
 
 (defun faltoo-queue-count (&optional workspace)
   "Return the number of queued messages for WORKSPACE."
-  (if-let ((buffer (get-buffer
+  (if-let* ((buffer (get-buffer
                     (faltoo-queue-buffer-name-for
                      (or workspace (faltoo-workspace))))))
       (with-current-buffer buffer

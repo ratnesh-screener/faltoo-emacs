@@ -21,7 +21,7 @@
 
 (defun faltoo-git-root ()
   "Return the current Git root, or current folder when outside Git."
-  (if-let ((root (locate-dominating-file default-directory ".git")))
+  (if-let* ((root (locate-dominating-file default-directory ".git")))
       (file-truename root)
     (let ((workspace (file-truename default-directory)))
       (unless (equal faltoo-last-non-git-workspace-message workspace)
