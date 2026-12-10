@@ -13,7 +13,8 @@ Use normal Emacs buffers, local modes, completion, overlays, and process filters
 - Use the current buffer's Git root; outside Git, inform once and use its folder. Directory selection opens that workspace without first visiting a file.
 - Generic chat is anchored at `faltoo-generic-chat-directory`, not the current source repo.
 - Transcripts and popups retain their workspace in `default-directory`. Running requests, queues, and comments are scoped by workspace.
-- Cancellation affects only the current workspace; other workspaces continue independently. `C-c f R` stops the current workspace's `claude` so the next prompt starts a fresh one.
+- The core talks to a CLI only through a connector's four functions in `faltoo-connector.el`: send, cancel, history, and commands. Everything CLI-specific, including sessions, sub-agents, and restart, is a connector command listed by `C-c /`. Claude is the default; `C-c f b` picks a workspace's connector, saved with its other choices in `~/.emacs.d/faltoo/workspaces.eld`.
+- Cancellation affects only the current workspace; other workspaces continue independently. `C-c f R` runs the connector's `/restart`; Claude's stops the workspace's `claude` so the next prompt starts a fresh one.
 
 ## Claude Code core
 

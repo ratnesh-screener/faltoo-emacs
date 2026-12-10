@@ -1,6 +1,5 @@
 ;;; faltoo-visual-test.el --- Local visual export helpers -*- lexical-binding: t; -*-
 
-(require 'cl-lib)
 (require 'package)
 (require 'server)
 
@@ -21,13 +20,6 @@
     (package-install 'htmlize))
   (require 'htmlize))
 
-(defun faltoo-dev--tree-buffer ()
-  "Return the first Faltoo tree buffer, or the current buffer."
-  (or (cl-find-if (lambda (buffer)
-                    (string-prefix-p "*Faltoo Tree:" (buffer-name buffer)))
-                  (buffer-list))
-      (current-buffer)))
-
 (defun faltoo-dev-export-buffer-html (&optional buffer file)
   "Export BUFFER with faces to FILE using htmlize."
   (interactive)
@@ -46,16 +38,10 @@
     (message "Faltoo visual export: %s" target)
     target))
 
-(defun faltoo-dev-export-tree-html (&optional file)
-  "Export the first Faltoo tree buffer to FILE."
-  (interactive)
-  (faltoo-dev-export-buffer-html (faltoo-dev--tree-buffer)
-                                 (or file "/tmp/faltoo-tree.html")))
-
 (unless (server-running-p)
   (server-start))
 
-(message "Faltoo visual test helpers loaded. Use M-x faltoo-dev-export-tree-html.")
+(message "Faltoo visual test helpers loaded. Use M-x faltoo-dev-export-buffer-html.")
 
 (provide 'faltoo-visual-test)
 ;;; faltoo-visual-test.el ends here

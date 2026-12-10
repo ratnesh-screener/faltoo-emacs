@@ -1,112 +1,138 @@
 # faltoo-emacs
 
-Code-first Emacs client for Claude Code and Antigravity (`agy`). Ask about code in popups, batch review comments, and keep the transcript available as history.
+A code-first Emacs client for coding CLIs: Claude Code by default,
+Antigravity (`agy`) per workspace. Ask about code in popups, batch review
+comments, review and stage changes, and keep the transcript as history.
+
+Personal-use plugin, not a general compatibility layer.
 
 ## Setup
 
-Requires Emacs 30.2, `posframe`, `magit`, `markdown-mode`, Git, the system `file` command, and Claude Code (`claude`). This is a personal-use plugin, not a general compatibility layer.
+Needs Emacs 30.2, `posframe`, `magit`, `markdown-mode`, Git, the system
+`file` command, and Claude Code (`claude`).
 
 ```elisp
 (add-to-list 'load-path "/path/to/faltoo-emacs")
 (require 'faltoo)
 ```
 
-Workspaces follow the buffer's Git root, or its folder outside Git. Generic chat uses `faltoo-generic-chat-directory`. Different workspaces can answer independently.
+## How it works
 
-It runs `faltoo-claude-command` (`claude`) headless with `bypassPermissions`. Each workspace continues its most recent Claude session in that directory; `/reset`, `/resume`, and `/name` share sessions and names with the CLI's `claude -r`. Switching sessions asks first if Claude background tasks are running. The status shows `Claude:answering`.
+- **Workspace**: the buffer's Git root, or its folder outside Git. Each
+  workspace has its own transcript, queue, comments, and CLI session, and
+  answers independently. Generic chat uses `faltoo-generic-chat-directory`.
+- **Claude** runs headless with `bypassPermissions`, one process per
+  workspace, continuing that directory's latest session. Background tasks
+  survive between turns, and Claude's own follow-ups stream in as
+  background updates. The process stops after `faltoo-claude-idle-seconds`
+  when nothing is running.
+- **Antigravity** runs as `agy acp`; its tool requests are approved
+  automatically.
+- **Queue**: every prompt and comment batch goes through one editable
+  queue per workspace. Success sends the next entry; a cancel or an error
+  pauses it.
+- The mode line shows the workspace's state, e.g. `Claude:answering`.
+  Emacs asks before quitting with work pending.
 
-Each workspace keeps one `claude` process, so background tasks survive between turns, and Claude's answers to finished tasks stream in as background updates. Cancelling interrupts the turn without killing background tasks. The process stops after `faltoo-claude-idle-seconds` once no background task is running. `faltoo-reload` reloads Elisp without stopping it; `C-c f R` restarts it, e.g. to re-read `CLAUDE.md`.
+## Keys
 
-`C-c f b` switches a workspace to Antigravity, run as `faltoo-agy-command` (`agy acp`, the Agent Client Protocol). Its tool requests are approved automatically. Each workspace remembers its agy session; `C-c /` offers `/reset`, `/resume`, and `/status`, agy's config options (`/model`, `/thought_level`, `/mode`), and agy's own commands, sent as prompt text. Its process lives until Emacs exits.
-
-## Main bindings
-
-All use the `C-c f` prefix:
+Everywhere, under `C-c f`:
 
 | Key | Action |
 |---|---|
-| `a` / `l` | Ask about selected/current full lines / show last response |
-| `c` / `C` | Line/region comment / file comment |
-| `s` / `m` / `d` | Queue comments / list comments / delete at point |
-| `n` | Next comment |
-| `h` / `i` / `o` | Workspace transcript / generic chat / choose folder |
-| `j` / `p` | Open queue / pause queue |
+| `a` / `l` | Ask about the line or region / last response |
+| `c` / `C` | Comment on the line or region / on the file |
+| `s` / `m` | Submit comments / list them |
+| `d` / `n` | Delete the comment at point / next comment |
+| `h` / `i` / `o` | Transcript / generic chat / pick a folder |
+| `j` / `p` | Open the queue / pause it |
 | `q` | Cancel this workspace's answer |
-| `A` | Open a Claude sub-agent's conversation (the one on an `Agent:` line, or pick one); `g` refreshes |
-| `u` / `x` | Start or refresh unstaged review / stop review |
+| `u` / `x` | Review unstaged files / stop review |
+| `]` / `[` | Next / previous change |
+| `S` / `U` | Stage / unstage the file |
 | `g` | Magit status |
-| `]` / `[` | Next/previous change |
-| `S` / `U` | Stage/unstage file |
-| `r` / `R` | Reload plugin / restart workspace Claude |
-| `b` | Choose this workspace's CLI connector (saved in `~/.emacs.d/faltoo/workspaces.eld`) |
+| `A` | Open a sub-agent's conversation |
+| `b` | Choose this workspace's CLI |
+| `r` / `R` | Reload the plugin / restart the CLI |
 
-Ask/comments also work on transcript selections. Snippets contain full lines; review snippets mark additions/deletions with `+`/`-`. Saving an empty comment deletes it. Comments submit in creation order and remain separate between workspaces.
+In popups and the transcript:
+
+| Key | Action |
+|---|---|
+| `C-c C-c` | Send, or save the comment |
+| `C-c C-k`, `C-g` | Close the popup |
+| `C-c C-f` | Insert a file reference |
+| `C-c C-v` | Paste the clipboard image as a file path |
+| `C-c p` | Insert a saved prompt |
+| `C-c /` | Run one of the CLI's commands |
+| `C-c C-l` | Transcript: load more turns (prefix sets the count) |
+| `C-c C-p` / `C-c C-n` | Transcript: previous / next user message |
+
+`C-c C-c` in the queue resumes it. In the comment list: `RET` jump, `e`
+edit, `d` delete, `g` refresh. In a sub-agent view, `g` re-reads it.
+
+In review buffers, single keys:
+
+| Key | Action |
+|---|---|
+| `n` / `p` | Next / previous file |
+| `]` / `[` / `=` | Next / previous change / recenter it |
+| `s` / `u` | Stage / unstage the change or selected lines |
+| `S` / `U` | Stage / unstage the file |
+| `r` / `R` | Refresh this file / re-read the unstaged set |
+| `o` | Cycle full, removed-only, added-only |
+| `a` / `l` | Ask / last response |
+| `c` / `C` | Comment on lines / on the file |
+| `m` / `d` | Comment list / delete comment |
+| `N` / `P` | Next / previous comment |
+| `*` | Next use of the symbol at point |
+| `g` / `G` | Top / bottom |
+| `D` / `h` / `x` | Magit file diff / transcript / stop review |
+
+## Ask and comments
+
+- Ask takes the current line or region as full lines, in source, review,
+  and transcript buffers. The answer streams in the popup and transcript;
+  follow-ups keep the code context.
+- Comments collect on lines, regions, or files and are highlighted until
+  `C-c f s` submits them as one prompt, in the order written. Saving an
+  empty comment deletes it. They survive stopping review.
 
 ## Review
 
-`C-c f u` opens cached, read-only full-file buffers with inline deletions and staged hunks. Syntax colors remain intact; backgrounds show green/red changes and muted blue staging. Source buffers stay editable. Comments share source-file identity and survive stopping review. `M-.`, `M-?`, and `M-,` work through the source buffer's xref backend (starting a deferred `lsp-mode` there); other LSP features stay in source buffers. `M-.` stays in review: a definition in a tracked file opens that file's review buffer, joining the review set if unchanged; library code opens normally.
+`C-c f u` opens each unstaged file as a read-only, full-file buffer with
+removed lines inline: green and red backgrounds for changes, muted blue for
+staged ones. `s` and `u` act on the change block at point, or exactly the
+selected lines, through Magit. Nothing is ever staged automatically, and
+review buffers refresh only on `r`, `R`, or a Git action.
 
-Non-text files show their path; supported images display inline. Undo is disabled only in generated reviews. Assistant completion does not refresh these buffers.
+`M-.` works through the source buffer and stays in review for files in
+the repository. Non-text files show their path; images display inline.
 
-Single keys in review:
+## Commands
 
-| Key | Action |
+`C-c /` lists the workspace CLI's commands. Claude's:
+
+| Command | Action |
 |---|---|
-| `n` / `p` | Next/previous file |
-| `]` / `[` / `=` | Next/previous change / recenter change |
-| `*` | Next use of the symbol at point, wrapping (Vim's `*`) |
-| `g` / `G` | Top/bottom |
-| `a` / `l` | Ask / last response |
-| `c` / `C` | Line/region comment / file comment |
-| `m` / `d` | Comment list / delete comment |
-| `N` / `P` | Next/previous comment |
-| `s` / `u` | Stage/unstage current change or selected lines |
-| `S` / `U` | Stage/unstage whole file |
-| `r` / `R` | Refresh current file / re-read unstaged files and refresh all, staying on this file |
-| `o` | Cycle full → removed → added → full; keep unchanged context |
-| `D` / `h` / `x` | Magit file diff / transcript / stop review |
+| `/reset`, `/resume`, `/name` | New, earlier, or renamed session |
+| `/status` | Session, model, and context size |
+| `/model`, `/effort` | Switch live; kept for the session |
+| `/steer` | Write into the running answer |
+| `/btw` | Side question, answered from an unsaved fork |
+| `/compact` | Summarize the conversation, with an optional focus |
+| `/agents` | Open a sub-agent's conversation |
+| `/restart` | Restart Claude, e.g. to re-read `CLAUDE.md` |
 
-Use **`C-c f s`** to submit comments (`s` alone stages). Magit uses three context lines, so nearby changes may stage/unstage together. Git actions rebuild the current review; `r`/`R` preserve scroll offsets where possible. Faltoo never auto-stages assistant edits.
+Sessions and their names are shared with the CLI's `claude -r`. Answers
+warn once at 500k and 750k tokens of context
+(`faltoo-claude-context-warnings`).
 
-## Popups, transcript, and queue
-
-Popups are centered, editable Markdown. `C-g` or `C-c C-k` closes them and returns focus. Ask rebuilds from the current selection each time; last-response follow-up drafts survive close/reopen.
-
-| Binding | Where | Action |
-|---|---|---|
-| `C-c C-c` | Popup/transcript | Send, save comment, or send follow-up |
-| `C-c C-f` | Popup/transcript | Insert file reference |
-| `C-c C-v` | Popup/transcript | Paste the clipboard image as a temporary file path |
-| `C-c /` | Popup/transcript | Run one of the connector's commands |
-| `C-c p` | Popup/transcript | Paste saved prompt template |
-| `C-c C-r` | Transcript | Reload history |
-| `C-c C-l` | Transcript | Double loaded turns; numeric prefix sets count |
-| `C-c C-p` / `C-c C-n` | Transcript | Previous/next user message |
-| `C-c C-c` | Queue | Resume FIFO consumption |
-
-Ask answers stream in the popup and transcript; comment batches stream only in the transcript. Completed answers show elapsed time and Claude's remaining limits. Only unmodified source buffers in that workspace reload after completion.
-
-The queue is an editable text buffer shared by prompts and finalized comments. Opening it does not pause it. User turns enter history when consumed; success starts the next entry, cancellation/error pauses. Finalizing comments clears their highlights and makes queue text the source of truth. Emacs confirms quitting if work remains.
-
-Comment-list keys: `RET` jump, `e` edit, `d` delete, `g` refresh.
-
-## Session commands
-
-Use `C-c /` for `/reset`, `/resume`, `/name`, `/status`, `/steer`, `/btw`, `/compact`, `/model`, and `/effort`. `/steer`, `/btw`, and `/compact` take their text in a small popup (`C-c C-c` sends, `C-c C-k` cancels). `/model` picks from the models Claude offers and `/effort` from the current model's effort levels, with the current one annotated; both apply to the session at Claude's next step and stick to it across restarts. `/compact` summarizes the conversation to free context; its optional focus says what the summary keeps. Answers warn once at each of `faltoo-claude-context-warnings` (500k and 750k tokens by default); Claude still auto-compacts near its limit (about 967k). `/steer` writes into the running answer (Claude takes it at its next step, shown as an inline `Steer:` line), and `/btw` asks a side question answered in `*Faltoo BTW: repo*` from an unsaved fork of the session; a new `/btw` replaces it. Use `C-c p` to paste a saved prompt for editing: one file per prompt in `faltoo-prompts-directory` (`~/.emacs.d/faltoo/prompts/`), named by its file and independent of the CLI. Typed slash text is sent as ordinary prompt text; Claude runs its own commands and skills from it (e.g. `/code-review`, `/context`), and their output is the answer.
-
-
-| Key | Tree | Detail |
-|---|---|---|
-| `TAB` / `RET` | Inspect row | — |
-| `u` / `U` | Previous/next user | Same |
-| `a` / `A` | Previous/next assistant answer | Same |
-| `p` / `n` | — | Previous/next visible row |
-| `/` or `C-c s` | Search backing messages | — |
-| `T` | Toggle token view | — |
-| `o` | Open raw JSON at selected item | Same |
-| `D` | Back up and prune from row onward | — |
-| `g` | Refresh | — |
-| `C-c C-k` | — | Close |
+Slash text typed in a prompt is sent as is, so Claude's own commands and
+skills (e.g. `/code-review`) work too. Saved prompts for `C-c p` are files
+in `faltoo-prompts-directory` (`~/.emacs.d/faltoo/prompts/`). Workspace
+choices (CLI, session, model) are saved in
+`~/.emacs.d/faltoo/workspaces.eld`.
 
 ## Testing
 
@@ -121,4 +147,5 @@ emacs -Q --batch -l test/byte-compile-smoke.el
 rm -f *.elc lisp/*.elc connectors/*.elc
 ```
 
-The real-Git suite checks index/worktree contents using installed Magit, not mocked Git success. Architecture is documented in `docs/design-decisions.md`; contributor instructions are in `AGENTS.md`.
+Behavior is specified in `docs/design-decisions.md`; contributor rules are
+in `AGENTS.md`.
