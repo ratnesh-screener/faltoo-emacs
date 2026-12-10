@@ -37,6 +37,9 @@
 
 
 (require 'faltoo)
+;; Specs never touch the saved workspace settings.
+(setq faltoo-workspaces-file (make-temp-file "faltoo-workspaces")
+      faltoo-workspace-settings nil)
 
 (defun faltoo-test--with-temp-git-file (lines body &optional filename)
   "Create a temporary Git-backed FILENAME with LINES, then call BODY."

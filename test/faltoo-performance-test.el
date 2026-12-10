@@ -27,6 +27,9 @@
 
 
 (require 'faltoo)
+;; Specs never touch the saved workspace settings.
+(setq faltoo-workspaces-file (make-temp-file "faltoo-workspaces")
+      faltoo-workspace-settings nil)
 
 (defun faltoo-perf--elapsed (body)
   (let ((result (benchmark-run 1 (funcall body))))

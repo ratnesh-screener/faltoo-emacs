@@ -10,13 +10,14 @@
 (require 'faltoo)
 
 (defmacro faltoo-claude-test--with-home (&rest body)
-  "Run BODY with Claude's files and Faltoo's state in a temporary directory.
+  "Run BODY with Claude's files and the workspace settings in a temporary directory.
 Binds `root' and `workspace', a repo folder inside it."
   (declare (indent 0))
   `(let* ((root (file-name-as-directory (file-truename (make-temp-file "faltoo-claude" t))))
           (workspace (file-name-as-directory (expand-file-name "repo" root)))
           (faltoo-claude-home (expand-file-name "claude" root))
-          (faltoo-claude--state-dir (expand-file-name "state" root)))
+          (faltoo-workspaces-file (expand-file-name "workspaces.eld" root))
+          (faltoo-workspace-settings nil))
      (unwind-protect (progn ,@body)
        (delete-directory root t))))
 
@@ -38,12 +39,12 @@ Binds `root' and `workspace', a repo folder inside it."
       (should (string-match-p "\\`[0-9a-f]\\{8\\}-[0-9a-f]\\{4\\}-4" created))
       (should (equal (faltoo-claude--session-id workspace) created)))
     ;; Given Claude sessions exist but Faltoo has no choice, the latest continues.
-    (delete-file (faltoo-claude--sessions-file))
+    (setq faltoo-workspace-settings nil)
     (faltoo-claude-test--write (faltoo-claude--session-file workspace "old") nil 1)
     (faltoo-claude-test--write (faltoo-claude--session-file workspace "new") nil 2)
     (should (equal (faltoo-claude--session-id workspace) "new"))
     ;; Given Faltoo chose a session, that choice wins.
-    (faltoo-claude--set-session-id workspace "old")
+    (faltoo-set-workspace-setting workspace 'claude-session "old")
     (should (equal (faltoo-claude--session-id workspace) "old"))))
 
 (ert-deftest faltoo-claude-history-renders-like-the-live-stream ()
@@ -176,7 +177,7 @@ Binds `root' and `workspace', a repo folder inside it."
 (ert-deftest faltoo-claude-status-shows-the-session-model-and-context ()
   "Scenario: /status summarizes the current Claude session from its file."
   (faltoo-claude-test--with-home
-    (faltoo-claude--set-session-id workspace "s1")
+    (faltoo-set-workspace-setting workspace 'claude-session "s1")
     (faltoo-claude-test--write
      (faltoo-claude--session-file workspace "s1")
      '(((type . "user") (message . ((content . "Hi"))))
@@ -198,7 +199,7 @@ Binds `root' and `workspace', a repo folder inside it."
 (ert-deftest faltoo-claude-subagents-list-newest-first-and-render-their-conversation ()
   "Scenario: A session's sub-agents are listed from Claude's files and render like history."
   (faltoo-claude-test--with-home
-    (faltoo-claude--set-session-id workspace "s1")
+    (faltoo-set-workspace-setting workspace 'claude-session "s1")
     (let ((dir (faltoo-claude--subagent-dir workspace)))
       (cl-flet ((agent (id description age records)
                   (faltoo-claude-test--write (expand-file-name (format "agent-%s.meta.json" id) dir)
@@ -631,7 +632,7 @@ Binds `written', a function returning the messages written to it."
 (ert-deftest faltoo-claude-btw-streams-a-side-answer-into-a-reusable-buffer ()
   "Scenario: /btw asks an unsaved fork in its own buffer without taking focus; a new one replaces it."
   (faltoo-claude-test--with-home
-    (faltoo-claude--set-session-id workspace "s1")
+    (faltoo-set-workspace-setting workspace 'claude-session "s1")
     (let ((questions '("How many words?" "Which file?"))
           calls)
       (cl-letf (((symbol-function 'faltoo-workspace) (lambda () workspace))

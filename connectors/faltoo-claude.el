@@ -44,18 +44,14 @@ A compaction resets them; Claude itself auto-compacts near its limit."
   "Each workspace's live `claude' process.")
 
 ;;; Claude's files
-;; Claude's session files are the history; Faltoo only remembers which session
-;; each workspace uses, and the model and effort picked for a session.
+;; Claude's session files are the history; the workspace settings remember
+;; which session each workspace uses, and the model and effort picked for it.
 
 (defcustom faltoo-claude-home
   (expand-file-name (or (getenv "CLAUDE_CONFIG_DIR") "~/.claude"))
   "Claude Code's configuration directory, holding its session files."
   :type 'directory
   :group 'faltoo)
-
-(defvar faltoo-claude--state-dir
-  (expand-file-name "faltoo" (or (getenv "XDG_STATE_HOME") "~/.local/state"))
-  "Where Faltoo remembers each workspace's session and each session's settings.")
 
 (defconst faltoo-claude--background-notice "Claude continued in the background.")
 
@@ -71,10 +67,6 @@ A compaction resets them; Claude itself auto-compacts near its limit."
         (json-parse-buffer :object-type 'hash-table))
     (make-hash-table :test #'equal)))
 
-(defun faltoo-claude--write-json (file table)
-  (make-directory (file-name-directory file) t)
-  (with-temp-file file (insert (json-serialize table))))
-
 (defun faltoo-claude--uuid ()
   "Return a random version 4 UUID, as Claude names sessions."
   (let ((hex (md5 (format "%s%s%s" (random) (float-time) (emacs-pid)))))
@@ -89,14 +81,6 @@ A compaction resets them; Claude itself auto-compacts near its limit."
 (defun faltoo-claude--session-file (workspace session-id)
   (expand-file-name (concat session-id ".jsonl") (faltoo-claude--project-dir workspace)))
 
-(defun faltoo-claude--sessions-file ()
-  (expand-file-name "claude-sessions.json" faltoo-claude--state-dir))
-
-(defun faltoo-claude--set-session-id (workspace session-id)
-  (let ((state (faltoo-claude--read-json (faltoo-claude--sessions-file))))
-    (puthash (directory-file-name workspace) session-id state)
-    (faltoo-claude--write-json (faltoo-claude--sessions-file) state)))
-
 (defun faltoo-claude--session-files (workspace)
   "Return WORKSPACE's session files, newest first."
   (let ((dir (faltoo-claude--project-dir workspace)))
@@ -107,26 +91,11 @@ A compaction resets them; Claude itself auto-compacts near its limit."
 
 (defun faltoo-claude--session-id (workspace)
   "Return WORKSPACE's session, continuing Claude's latest when Faltoo chose none."
-  (or (gethash (directory-file-name workspace) (faltoo-claude--read-json (faltoo-claude--sessions-file)))
+  (or (faltoo-workspace-setting workspace 'claude-session)
       (let* ((latest (car (faltoo-claude--session-files workspace)))
              (session-id (if latest (file-name-base latest) (faltoo-claude--uuid))))
-        (faltoo-claude--set-session-id workspace session-id)
+        (faltoo-set-workspace-setting workspace 'claude-session session-id)
         session-id)))
-
-(defun faltoo-claude--settings-file ()
-  (expand-file-name "claude-session-settings.json" faltoo-claude--state-dir))
-
-(defun faltoo-claude--session-settings (session-id)
-  "Return the model and effort picked for SESSION-ID; resuming forgets the effort."
-  (gethash session-id (faltoo-claude--read-json (faltoo-claude--settings-file))
-           (make-hash-table :test #'equal)))
-
-(defun faltoo-claude--set-session-setting (session-id key value)
-  (let* ((settings (faltoo-claude--read-json (faltoo-claude--settings-file)))
-         (session (or (gethash session-id settings) (make-hash-table :test #'equal))))
-    (puthash key value session)
-    (puthash session-id session settings)
-    (faltoo-claude--write-json (faltoo-claude--settings-file) settings)))
 
 (defun faltoo-claude--records (file)
   "Return FILE's JSON records, one per line, as alists."
@@ -349,8 +318,7 @@ SENT, when given, is a prompt already shown whose turn streams to its callbacks.
   (let ((process (gethash workspace faltoo-claude-processes)))
     (if (process-live-p process)
         process
-      (let* ((session-id (faltoo-claude--session-id workspace))
-             (settings (faltoo-claude--session-settings session-id)))
+      (let ((session-id (faltoo-claude--session-id workspace)))
         (puthash workspace
                  (faltoo-claude--start
                   workspace
@@ -361,9 +329,10 @@ SENT, when given, is a prompt already shown whose turn streams to its callbacks.
                                     "--resume" "--session-id")
                                 session-id)
                           ;; Claude restores a resumed session's model but not its effort.
-                          (mapcan (lambda (key) (when-let* ((value (gethash key settings)))
-                                                  (list (concat "--" key) value)))
-                                  '("model" "effort"))))
+                          (mapcan (lambda (flag)
+                                    (when-let* ((value (faltoo-workspace-setting workspace (car flag))))
+                                      (list (cdr flag) value)))
+                                  '((claude-model . "--model") (claude-effort . "--effort")))))
                  faltoo-claude-processes)))))
 
 (defun faltoo-claude--write (process message)
@@ -653,7 +622,10 @@ The next prompt starts it again."
 (defun faltoo-claude--switch-session (workspace session-id)
   "Make SESSION-ID WORKSPACE's session; the next prompt starts Claude on it."
   (faltoo-claude-stop workspace)
-  (faltoo-claude--set-session-id workspace session-id)
+  (faltoo-set-workspace-setting workspace 'claude-session session-id)
+  ;; The model and effort picked belong to the session left.
+  (faltoo-set-workspace-setting workspace 'claude-model nil)
+  (faltoo-set-workspace-setting workspace 'claude-effort nil)
   (faltoo-chat-refresh workspace))
 
 (defun faltoo-claude-reset ()
@@ -721,12 +693,12 @@ The next prompt starts it again."
       (effort . ,(alist-get 'effort applied)))))
 
 (defun faltoo-claude--apply (workspace key value request)
-  "Apply control REQUEST, then remember KEY as VALUE for the session.
+  "Apply control REQUEST, then remember setting KEY as VALUE for the session.
 Claude switches only the running process; restarts pass the choice as flags."
   (let ((response (faltoo-claude--control workspace request)))
     (unless (equal (alist-get 'subtype response) "success")
       (user-error "Claude: %s" (alist-get 'error response)))
-    (faltoo-claude--set-session-setting (faltoo-claude--session-id workspace) key value)))
+    (faltoo-set-workspace-setting workspace key value)))
 
 (defun faltoo-claude-model ()
   "Switch the Claude model for this session; the current one is annotated."
@@ -741,7 +713,7 @@ Claude switches only the running process; restarts pass the choice as flags."
                            (if (equal (alist-get 'resolvedModel model) (alist-get 'model reply))
                                "current · " "")
                            (alist-get 'description model))))))
-    (faltoo-claude--apply workspace "model" (alist-get 'value model)
+    (faltoo-claude--apply workspace 'claude-model (alist-get 'value model)
                           `((subtype . "set_model") (model . ,(alist-get 'value model))))
     (message "Claude model: %s" (alist-get 'displayName model))))
 
@@ -758,7 +730,7 @@ Claude switches only the running process; restarts pass the choice as flags."
          (choice (faltoo-session-pick
                   "Effort: " levels #'identity
                   (lambda (level) (and (equal level (alist-get 'effort reply)) "  current")))))
-    (faltoo-claude--apply workspace "effort" choice
+    (faltoo-claude--apply workspace 'claude-effort choice
                           `((subtype . "apply_flag_settings") (settings . ((effortLevel . ,choice)))))
     (message "Claude effort: %s" choice)))
 
