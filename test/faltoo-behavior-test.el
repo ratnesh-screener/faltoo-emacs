@@ -4,6 +4,7 @@
 (load-file "test/faltoo-magit-fixture.el")
 (add-to-list 'load-path default-directory)
 (add-to-list 'load-path (expand-file-name "lisp"))
+(add-to-list 'load-path (expand-file-name "connectors"))
 
 (define-derived-mode markdown-mode text-mode "Markdown")
 ;; The stub knows no tables; table alignment is specced with the real package.
@@ -110,11 +111,11 @@
 FN gets ARGS, PAYLOAD, ON-EVENT and ON-DONE, like a bridge stream, and may
 finish the turn at once or keep its callbacks for later."
   (lambda (workspace text &optional _command)
-    (let ((callbacks (plist-get (gethash workspace faltoo-request-claude-prompts) :callbacks)))
+    (let ((sent (gethash workspace faltoo-claude-prompts)))
       ;; The turn started, as Claude's echo would have said.
-      (remhash workspace faltoo-request-claude-prompts)
+      (remhash workspace faltoo-claude-prompts)
       (funcall fn '("append-message") `((workspace . ,workspace) (text . ,text))
-               (car callbacks) (cdr callbacks)))))
+               (plist-get sent :on-event) (plist-get sent :on-done)))))
 
 (ert-deftest faltoo-workspace-follows-current-buffer-git-root ()
   "Scenario: Opening files from different repos switches the active Faltoo workspace."
@@ -753,13 +754,15 @@ Task completed."
     (should (eq (lookup-key map (kbd "C-c p")) #'faltoo-insert-prompt-template))))
 
 (ert-deftest faltoo-run-session-command-runs-built-in-command ()
-  "Scenario: Session commands run from their own command picker."
+  "Scenario: C-c / runs a command the workspace's connector offers."
   (with-temp-buffer
     (let (reset-called)
-      ;; Given built-in session commands are available in completion.
+      ;; Given the connector offers /reset.
       (cl-letf (((symbol-function 'completing-read)
-                 (lambda (&rest _args) "/reset — start a fresh session"))
-                ((symbol-function 'faltoo-session-reset)
+                 (lambda (_prompt collection &rest _)
+                   (seq-find (lambda (label) (string-prefix-p "/reset" label))
+                             (all-completions "" collection))))
+                ((symbol-function 'faltoo-claude-reset)
                  (lambda () (interactive) (setq reset-called t))))
 
         ;; When choosing /reset from the command picker.
@@ -769,7 +772,7 @@ Task completed."
       (should reset-called)
       (should (string-empty-p (buffer-string))))))
 
-(ert-deftest faltoo-session-resume-preserves-the-bridge-session-order ()
+(ert-deftest faltoo-claude-resume-preserves-the-bridge-session-order ()
   "Scenario: Resume picker preserves the session order the bridge returns."
   (let (completion-labels resumed-session)
     ;; Given the bridge already returns sessions in recency order.
@@ -793,14 +796,14 @@ Task completed."
               ((symbol-function 'faltoo-chat-refresh) (lambda (&optional _workspace) nil)))
 
       ;; When opening the resume picker.
-      (faltoo-session-resume))
+      (faltoo-claude-resume))
 
     ;; Then Emacs completion keeps that order instead of sorting labels itself.
     (should (equal completion-labels
                    '("latest - 12 Jun" "middle - 8 Jun" "older - 1 Jun")))
     (should (equal resumed-session "latest"))))
 
-(ert-deftest faltoo-session-resume-annotates-claude-sessions-with-time-and-id ()
+(ert-deftest faltoo-claude-resume-annotates-claude-sessions-with-time-and-id ()
   "Scenario: Claude session titles stay clean; time and id are completion annotations."
   (let (labels annotations resumed-session)
     ;; Given two Claude sessions share a title.
@@ -827,7 +830,7 @@ Task completed."
               ((symbol-function 'faltoo-chat-refresh) (lambda (&optional _workspace) nil)))
 
       ;; When picking the older duplicate.
-      (faltoo-session-resume))
+      (faltoo-claude-resume))
 
     ;; Then only duplicates carry an id in the label, and the right session resumes.
     (should (equal labels '("Bridge fix" "Review" "Bridge fix · cccccccc")))
@@ -846,7 +849,6 @@ Task completed."
   (should (eq (keymap-lookup faltoo-command-map "A") #'faltoo-subagent))
   (let (fetched)
     (cl-letf (((symbol-function 'faltoo-active-workspace) (lambda () "/repo/"))
-              ((symbol-function 'faltoo-bridge-claude-p) (lambda (_workspace) t))
               ((symbol-function 'faltoo-bridge-subagents) (lambda (_workspace) faltoo-test--subagents))
               ((symbol-function 'faltoo-bridge-subagent-messages)
                (lambda (id _workspace)
@@ -878,7 +880,6 @@ Task completed."
   "Scenario: Away from an Agent line, sub-agents are picked by description."
   (let (annotations opened)
     (cl-letf (((symbol-function 'faltoo-active-workspace) (lambda () "/repo/"))
-              ((symbol-function 'faltoo-bridge-claude-p) (lambda (_workspace) t))
               ((symbol-function 'faltoo-bridge-subagents) (lambda (_workspace) faltoo-test--subagents))
               ((symbol-function 'faltoo-bridge-subagent-messages)
                (lambda (id _workspace) (setq opened id) nil))
@@ -927,13 +928,12 @@ Task completed."
       (with-current-buffer shown (faltoo-input-submit))
       (should (equal submitted '("" "use the helper"))))))
 
-(ert-deftest faltoo-session-steer-writes-into-the-running-claude-answer ()
+(ert-deftest faltoo-claude-steer-writes-into-the-running-claude-answer ()
   "Scenario: /steer sends popup text straight into the running Claude answer."
-  (should (assoc "/steer" faltoo-session-commands))
-  (let ((faltoo-request-processes (make-hash-table :test #'equal))
+  (should (assoc "/steer" (faltoo-connector-commands 'claude nil)))
+  (let ((faltoo-submitting-workspaces (make-hash-table :test #'equal))
         sent queued)
     (cl-letf (((symbol-function 'faltoo-active-workspace) (lambda () "/repo/"))
-              ((symbol-function 'faltoo-bridge-claude-p) (lambda (_workspace) t))
               ((symbol-function 'faltoo-popup-read)
                (lambda (title workspace on-submit &rest _)
                  (should (equal (list title workspace) '("Steer the running answer" "/repo/")))
@@ -942,31 +942,30 @@ Task completed."
               ((symbol-function 'faltoo-request-message)
                (lambda (text &rest args) (setq queued (cons text args)))))
       ;; Given nothing is running, there is nothing to steer.
-      (should-error (faltoo-session-steer) :type 'user-error)
+      (should-error (faltoo-claude-steer) :type 'user-error)
       (should-not sent)
 
       ;; When a Claude answer is running, the popup text is written as a steer.
-      (puthash "/repo/" 'daemon faltoo-request-processes)
-      (faltoo-session-steer)
+      (faltoo-set-workspace-submitting "/repo/" t)
+      (faltoo-claude-steer)
       (should (equal sent '("/repo/" "use the helper" "steer")))
 
       ;; When the answer finished while typing, the text becomes the next prompt.
       (setq sent nil)
       (cl-letf (((symbol-function 'faltoo-popup-read)
                  (lambda (_title _workspace on-submit &rest _)
-                   (remhash "/repo/" faltoo-request-processes)
+                   (faltoo-set-workspace-submitting "/repo/" nil)
                    (funcall on-submit "use the helper"))))
-        (faltoo-session-steer))
+        (faltoo-claude-steer))
       (should-not sent)
       (should (equal queued '("use the helper" nil nil nil "/repo/"))))))
 
-(ert-deftest faltoo-session-btw-streams-a-side-answer-into-a-reusable-buffer ()
+(ert-deftest faltoo-claude-btw-streams-a-side-answer-into-a-reusable-buffer ()
   "Scenario: /btw answers in its own buffer without taking focus; a new one replaces it."
-  (should (assoc "/btw" faltoo-session-commands))
+  (should (assoc "/btw" (faltoo-connector-commands 'claude nil)))
   (let ((questions '("How many words?" "Which file?"))
         calls)
     (cl-letf (((symbol-function 'faltoo-active-workspace) (lambda () "/tmp/repo/"))
-              ((symbol-function 'faltoo-bridge-claude-p) (lambda (_workspace) t))
               ((symbol-function 'faltoo-popup-read)
                (lambda (title _workspace on-submit &rest _)
                  (should (equal title "Side question"))
@@ -978,7 +977,7 @@ Task completed."
       (with-temp-buffer
         (let ((origin (current-buffer)))
           ;; Given a side question streams an answer.
-          (faltoo-session-btw)
+          (faltoo-claude-btw)
           (pcase-let ((`(,workspace ,question ,on-event ,on-done) (car calls)))
             (should (equal (list workspace question) '("/tmp/repo/" "How many words?")))
             (funcall on-event '((classes . "tool") (text . "Read: notes.txt")))
@@ -992,7 +991,7 @@ Task completed."
             (should (string-match-p "How many words\\?[^z]*> Read: notes.txt[^z]*Twelve\\." (buffer-string))))
 
           ;; When asking another, then late output of the first arrives.
-          (faltoo-session-btw)
+          (faltoo-claude-btw)
           (funcall (nth 2 (cadr calls)) '((classes . "answer") (text . "stale")))
           (funcall (nth 2 (car calls)) '((classes . "answer") (text . "src/app.el")))
 
@@ -1005,7 +1004,7 @@ Task completed."
       (when (string-prefix-p "faltoo-test-btw" (process-name process))
         (delete-process process)))))
 
-(ert-deftest faltoo-session-status-shows-pretty-popup ()
+(ert-deftest faltoo-claude-status-shows-pretty-popup ()
   "Scenario: The /status command renders Faltoo status in a popup."
   (let (shown-buffer)
     ;; Given the bridge returns status text.
@@ -1018,7 +1017,7 @@ Task completed."
                (lambda (buffer &rest _args) (setq shown-buffer buffer))))
 
       ;; When running the status command.
-      (faltoo-session-status))
+      (faltoo-claude-status))
 
     ;; Then the temporary popup contains Markdown sections and bullets.
     (with-current-buffer shown-buffer
@@ -1275,7 +1274,7 @@ Task completed."
       (insert "/reset")
 
       ;; When sending the prompt.
-      (cl-letf (((symbol-function 'faltoo-session-reset)
+      (cl-letf (((symbol-function 'faltoo-claude-reset)
                  (lambda () (setq reset-called t)))
                 ((symbol-function 'faltoo-request-ensure-idle)
                  (lambda (&optional _workspace)))
@@ -1782,15 +1781,13 @@ removed")
      (faltoo-test--kill-chat-buffer)
      (let* ((workspace (file-truename root))
             (faltoo-submitting-workspaces (make-hash-table :test #'equal))
-            (faltoo-request-processes (make-hash-table :test #'equal))
-            (faltoo-request-claude-prompts (make-hash-table :test #'equal))
+            (faltoo-claude-prompts (make-hash-table :test #'equal))
             (faltoo-queue-paused-workspaces (make-hash-table :test #'equal))
             (process (start-process "faltoo-test-daemon" nil "cat"))
             sent)
        (process-put process 'faltoo-requests (make-hash-table :test #'equal))
        (unwind-protect
-           (cl-letf (((symbol-function 'faltoo-bridge-claude-p) (lambda (_workspace) t))
-                     ((symbol-function 'faltoo-bridge-claude-send)
+           (cl-letf (((symbol-function 'faltoo-bridge-claude-send)
                       (lambda (_workspace text &optional command)
                         (setq sent (append sent (list (if command (list command text) text))))
                         process))
@@ -1858,7 +1855,6 @@ removed")
        ;; Then it is shown with an answering section, and the next prompt waits.
        (should (equal (funcall sent) '("question")))
        (should (faltoo-workspace-submitting-p workspace))
-       (should (eq (gethash workspace faltoo-request-processes) process))
        (with-current-buffer (faltoo-test--chat-buffer-name)
          (should (string-match-p "# User\n\nquestion\n\n---\n# Assistant · answering\n*\\'"
                                  (buffer-string))))
@@ -1888,18 +1884,17 @@ removed")
        (should (equal (funcall sent) '("question" "follow-up")))
        (kill-buffer popup)))))
 
-(ert-deftest faltoo-session-model-and-effort-pick-from-what-claude-offers ()
+(ert-deftest faltoo-claude-model-and-effort-pick-from-what-claude-offers ()
   "Scenario: /model lists Claude's models and /effort the current model's levels, current marked."
-  (dolist (case '((faltoo-session-model "Sonnet 5.5" "set-model" "sonnet"
+  (dolist (case '((faltoo-claude-model "Sonnet 5.5" "set-model" "sonnet"
                                         ("Opus 5.5" "Sonnet 5.5" "Haiku 4.5")
                                         ("  current · Complex work" "  Everyday tasks" "  Quick answers"))
-                  (faltoo-session-effort "high" "set-effort" "high"
+                  (faltoo-claude-effort "high" "set-effort" "high"
                                          ("low" "medium" "high" "max")
                                          ("" "  current" "" ""))))
     (pcase-let ((`(,command ,pick ,request ,value ,labels ,annotations) case)
                 (requests nil) (shown nil))
       (cl-letf (((symbol-function 'faltoo-active-workspace) (lambda () "/repo/"))
-                ((symbol-function 'faltoo-bridge-claude-p) (lambda (_workspace) t))
                 ;; Given Claude runs Opus 5.5 at medium effort.
                 ((symbol-function 'faltoo-bridge-claude-request)
                  (lambda (workspace name &optional payload)
@@ -1934,9 +1929,9 @@ removed")
                      `(("/repo/" "models" nil)
                        ("/repo/" ,request ((value . ,value)))))))))
 
-(ert-deftest faltoo-session-compact-sends-its-focus-as-a-request ()
+(ert-deftest faltoo-claude-compact-sends-its-focus-as-a-request ()
   "Scenario: /compact asks for an optional focus and runs as a request in the transcript."
-  (should (assoc "/compact" faltoo-session-commands))
+  (should (assoc "/compact" (faltoo-connector-commands 'claude nil)))
   (faltoo-test--claude-workspace
    (lambda (workspace process sent)
      (cl-letf (((symbol-function 'faltoo-active-workspace) (lambda () workspace))
@@ -1947,7 +1942,7 @@ removed")
                                  (list "Compact the conversation (optional focus)" workspace t)))
                   (funcall on-submit "keep the bridge"))))
        ;; When compacting an idle workspace.
-       (faltoo-session-compact)
+       (faltoo-claude-compact)
 
        ;; Then it is a request with the focus shown and sent as a slash command.
        (should (equal (funcall sent) '("/compact keep the bridge")))
@@ -1967,7 +1962,7 @@ removed")
 
        ;; Given an answer is running, compacting waits for it.
        (faltoo-set-workspace-submitting workspace t)
-       (should-error (faltoo-session-compact) :type 'user-error)))))
+       (should-error (faltoo-claude-compact) :type 'user-error)))))
 
 (ert-deftest faltoo-bridge-claude-daemon-gets-the-context-warning-levels ()
   "Scenario: Claude daemons start with the configured context warning levels."
@@ -1996,7 +1991,6 @@ removed")
 
      ;; Then it is a running, cancellable request.
      (should (faltoo-workspace-submitting-p workspace))
-     (should (eq (gethash workspace faltoo-request-processes) process))
      (faltoo-test--claude-turn process "turn-1" "bg-ok")
 
      ;; And it streams under its own Background Update heading.
@@ -2060,7 +2054,6 @@ removed")
      (with-current-buffer (faltoo-test--chat-buffer-name)
        (should (string-match-p "Error: No conversation found" (buffer-string))))
      (should-not (faltoo-workspace-submitting-p workspace))
-     (should-not (gethash workspace faltoo-request-processes))
      (should (faltoo-queue-paused-p workspace))
      (should (= (faltoo-queue-count workspace) 1)))))
 
@@ -2269,25 +2262,24 @@ removed")
    '("one")
    (lambda (_file root)
      (let ((faltoo-submitting-workspaces (make-hash-table :test #'equal))
-           (faltoo-request-processes (make-hash-table :test #'equal))
            (faltoo-request-cancelled (make-hash-table :test #'equal))
            (faltoo-queue-paused-workspaces (make-hash-table :test #'equal))
-           cancelled-process done)
+           cancelled done)
        ;; Given a request is running for the current workspace.
        (cl-letf (((symbol-function 'faltoo-bridge-claude-send)
                   (faltoo-test--stream-stub (lambda (_args _payload _on-event on-done)
                     (setq done on-done)
                     'bridge-process)))
-                 ((symbol-function 'faltoo-bridge-cancel-stream)
-                  (lambda (process) (setq cancelled-process process))))
+                 ((symbol-function 'faltoo-connector-cancel)
+                  (lambda (connector workspace) (setq cancelled (list connector workspace)))))
          (faltoo-request-message "question")
          (faltoo-request-message "queued follow-up")
 
          ;; When cancelling it.
          (faltoo-request-cancel (file-truename root))
 
-         ;; Then the bridge process is cancelled and the workspace is marked cancelled.
-         (should (eq cancelled-process 'bridge-process))
+         ;; Then the workspace's connector cancels, and the workspace is marked cancelled.
+         (should (equal cancelled (list 'claude (file-truename root))))
          (should (gethash (file-truename root) faltoo-request-cancelled))
 
          ;; When the bridge sentinel reports completion after cancellation.
@@ -2296,7 +2288,6 @@ removed")
 
          ;; Then the workspace is idle, paused, and keeps its queued follow-up.
          (should-not (faltoo-workspace-submitting-p (file-truename root)))
-         (should-not (gethash (file-truename root) faltoo-request-processes))
          (should (faltoo-queue-paused-p (file-truename root)))
          (should (= (faltoo-queue-count root) 1))
          (with-current-buffer (faltoo-queue-buffer root)
@@ -4055,7 +4046,6 @@ old three
    '("one")
    (lambda (_file root)
      (let ((faltoo-submitting-workspaces (make-hash-table :test #'equal))
-           (faltoo-request-processes (make-hash-table :test #'equal))
            (faltoo-request-cancelled (make-hash-table :test #'equal))
            (faltoo-queue-paused-workspaces (make-hash-table :test #'equal))
            calls completions)

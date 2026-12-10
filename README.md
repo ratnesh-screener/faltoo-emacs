@@ -74,7 +74,7 @@ Popups are centered, editable Markdown. `C-g` or `C-c C-k` closes them and retur
 | `C-c C-c` | Popup/transcript | Send, save comment, or send follow-up |
 | `C-c C-f` | Popup/transcript | Insert file reference |
 | `C-c C-v` | Popup/transcript | Paste the clipboard image as a temporary file path |
-| `C-c /` | Popup/transcript | Run session command |
+| `C-c /` | Popup/transcript | Run one of the connector's commands |
 | `C-c p` | Popup/transcript | Paste saved prompt template |
 | `C-c C-r` | Transcript | Reload history |
 | `C-c C-l` | Transcript | Double loaded turns; numeric prefix sets count |

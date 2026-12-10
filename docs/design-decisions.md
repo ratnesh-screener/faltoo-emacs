@@ -17,7 +17,7 @@ Use normal Emacs buffers, local modes, completion, overlays, and process filters
 
 ## Claude Code core
 
-- `claude_bridge.py` translates Claude's stream into turn events (answer, tool, status, done, complete) plus prompt, notification, and turn announcements, handled in the request layer. Do not scrape the TUI: drive `claude -p` with stream-json input and output.
+- `claude_bridge.py` translates Claude's stream into turn events (answer, tool, status, done, complete) plus prompt, notification, and turn announcements, handled in the Claude connector (`connectors/faltoo-claude.el`); the core only sees answer events and the turns it opens for Claude. Do not scrape the TUI: drive `claude -p` with stream-json input and output.
 - One long-lived `claude` child per workspace daemon. Background tasks live inside it, so cancel sends a stream-json interrupt instead of killing it, and the daemon owns its idle expiry, waiting for running background tasks. Background updates come from Claude itself.
 - Claude workspaces are stream-shaped: the bridge translates Claude's turns without tracking requests. Emacs keeps its editable queue but has one prompt in flight, sent when no turn is open. Submitting shows the `User` block and opens the answering section; the turn after Claude echoes that prompt streams into it, its popup, and its callback. A turn Claude starts before that echo also streams into the open section (rare; accepted). Otherwise each turn opens one Assistant section. A turn starting without a prompt echo was started by Claude, e.g. after a background task finished, and is headed by a `Background Update`. A notification folded into a running turn is an inline line, live and in history; a prompt taken mid-turn ends that turn. If the daemon exits with a prompt in flight, the prompt returns to the paused queue; if Claude or the bridge's reader fails, the daemon exits so Emacs reports it instead of answering forever.
 - Claude's session files are canonical history. The bridge remembers the selected session per workspace and otherwise continues Claude's most recent session for that directory. Runs use `bypassPermissions` until Emacs has a permission prompt.
@@ -82,7 +82,7 @@ Each review owns one hidden plain buffer containing staged and unstaged Magit se
 
 ## Commands and inspection
 
-`C-c /` runs `/reset`, `/resume`, `/name`, or `/status`. These have Emacs-specific plumbing; adding upstream TUI commands does not automatically add them here. Resume uses the core's recency ordering. Status is a temporary popup.
+`C-c /` runs the workspace connector's commands, read off the connector; Claude's are `/reset`, `/resume`, `/name`, `/status`, `/steer`, `/btw`, `/compact`, `/model`, `/effort`, and `/agents`. Adding upstream TUI commands does not automatically add them here. Resume uses the core's recency ordering. Status is a temporary popup.
 
 `C-c p` pastes saved prompt text for editing. Typed slash text is an ordinary prompt. Claude does not echo the slash commands it runs, so the bridge echoes the sent text itself, as for `/compact`; local commands and forked skills such as `/code-review` answer with one unstreamed `<synthetic>` message, shown as the answer. History shows their stored `system` `local_command` output as the answer and `<command-name>` records as the typed command. File insertion uses completion and inserts a backtick-wrapped relative path.
 

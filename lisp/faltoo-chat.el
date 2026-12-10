@@ -3,7 +3,7 @@
 (require 'subr-x)
 (require 'faltoo-core)
 (require 'faltoo-prompts)
-(require 'faltoo-bridge)
+(require 'faltoo-connector)
 (require 'faltoo-ui)
 (require 'markdown-mode)
 (require 'faltoo-session)
@@ -206,8 +206,8 @@ Only tagged highlights: comments put their own overlays in transcripts too."
           (setq assistant-active nil)
           (faltoo-chat--insert-message message)))))))
 
-(defvar-local faltoo-agent-id nil
-  "Claude sub-agent shown in this buffer.")
+(defvar-local faltoo-agent-fetch nil
+  "Function returning the messages this read-only view shows.")
 
 (defvar faltoo-agent-mode-map
   (let ((map (make-sparse-keymap)))
@@ -215,52 +215,36 @@ Only tagged highlights: comments put their own overlays in transcripts too."
     map))
 
 (define-derived-mode faltoo-agent-mode markdown-mode "Faltoo-Agent"
-  "Read-only view of a Claude sub-agent's conversation."
+  "Read-only view of another conversation, e.g. a sub-agent's."
   (faltoo-ui-enable-pretty-markdown)
   (setq-local truncate-lines nil)
   (setq buffer-read-only t))
 
 (defun faltoo-agent-refresh ()
-  "Re-read this sub-agent's conversation, keeping point where possible."
+  "Fetch this view's messages again, keeping point where possible."
   (interactive)
   (let ((inhibit-read-only t)
         (point (point)))
     (faltoo-chat--clear)
-    (faltoo-chat--insert-messages
-     (faltoo-bridge-subagent-messages faltoo-agent-id default-directory))
+    (faltoo-chat--insert-messages (funcall faltoo-agent-fetch))
     (goto-char (min point (point-max)))))
 
+(defun faltoo-chat-show-messages (name workspace fetch)
+  "Show the messages FETCH returns in read-only buffer NAME; `g' fetches again."
+  (with-current-buffer (get-buffer-create name)
+    (faltoo-agent-mode)
+    (setq default-directory workspace
+          faltoo-agent-fetch fetch)
+    (faltoo-agent-refresh)
+    (pop-to-buffer (current-buffer) #'display-buffer-pop-up-window)))
+
 (defun faltoo-subagent ()
-  "Open a sub-agent's conversation from the current Claude session.
-On a transcript `Agent:' line, open that sub-agent directly."
+  "Run the workspace connector's /agents command."
   (interactive)
   (let ((workspace (faltoo-active-workspace)))
-    (let* ((agents (or (faltoo-bridge-subagents workspace)
-                       (user-error "No sub-agents in this Claude session")))
-           (at-point (save-excursion
-                       (beginning-of-line)
-                       ;; The line may name the model: "> Agent (sonnet): description".
-                       (and (looking-at "> Agent\\(?: ([^)]*)\\)?: \\(.*\\)$")
-                            (match-string-no-properties 1))))
-           (agent (or (cl-find at-point agents :test #'equal
-                               :key (lambda (agent) (alist-get 'description agent)))
-                      (faltoo-session-pick
-                       "Sub-agent: " agents
-                       (lambda (agent) (alist-get 'description agent))
-                       (lambda (agent)
-                         (concat "  " (string-join
-                                       (seq-remove #'string-empty-p
-                                                   (list (alist-get 'agent_type agent)
-                                                         (alist-get 'model agent)
-                                                         (alist-get 'modified agent)))
-                                       " · "))))))
-           (buf (get-buffer-create (format "*Faltoo Agent: %s*" (alist-get 'description agent)))))
-      (with-current-buffer buf
-        (faltoo-agent-mode)
-        (setq default-directory workspace
-              faltoo-agent-id (alist-get 'id agent))
-        (faltoo-agent-refresh))
-      (pop-to-buffer buf #'display-buffer-pop-up-window))))
+    (call-interactively
+     (or (cdr (assoc "/agents" (faltoo-connector-commands (faltoo-connector workspace) workspace)))
+         (user-error "%s has no sub-agents" (faltoo-connector workspace))))))
 
 (defun faltoo-chat-current-workspace ()
   "Return the workspace attached to this chat buffer or the current Git repo."
@@ -270,7 +254,8 @@ On a transcript `Agent:' line, open that sub-agent directly."
   "Refresh the transcript from the workspace's Claude session."
   (interactive)
   (let ((workspace (or workspace (faltoo-chat-current-workspace))))
-    (pop-to-buffer (faltoo-chat-render (faltoo-bridge-messages faltoo-chat-turns workspace) workspace))))
+    (pop-to-buffer (faltoo-chat-render (faltoo-connector-history (faltoo-connector workspace) workspace faltoo-chat-turns)
+                                       workspace))))
 
 (defun faltoo-chat ()
   "Open Faltoo transcript for the current Git repo."

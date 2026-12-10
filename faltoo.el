@@ -5,9 +5,10 @@
 (defconst faltoo-root (file-name-directory (or load-file-name buffer-file-name)))
 
 (add-to-list 'load-path (expand-file-name "lisp" faltoo-root))
+(add-to-list 'load-path (expand-file-name "connectors" faltoo-root))
 
 (require 'faltoo-core)
-(require 'faltoo-bridge)
+(require 'faltoo-connector)
 (require 'faltoo-ui)
 (require 'faltoo-session)
 (require 'faltoo-prompts)
@@ -17,19 +18,22 @@
 (require 'faltoo-ask)
 (require 'faltoo-comments)
 (require 'faltoo-review)
+(require 'faltoo-claude)
 
 (defconst faltoo-reload-files
   '("lisp/faltoo-core.el"
     "lisp/faltoo-ui.el"
     "lisp/faltoo-session.el"
     "lisp/faltoo-prompts.el"
-    "lisp/faltoo-bridge.el"
+    "lisp/faltoo-connector.el"
     "lisp/faltoo-chat.el"
     "lisp/faltoo-queue.el"
     "lisp/faltoo-request.el"
     "lisp/faltoo-ask.el"
     "lisp/faltoo-comments.el"
     "lisp/faltoo-review.el"
+    "connectors/faltoo-bridge.el"
+    "connectors/faltoo-claude.el"
     "faltoo.el")
   "Files `faltoo-reload' loads, in dependency order, relative to `faltoo-root'.")
 

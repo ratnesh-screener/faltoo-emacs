@@ -7,7 +7,6 @@
 (require 'xref)
 (require 'magit)
 (require 'faltoo-core)
-(require 'faltoo-bridge)
 (require 'faltoo-comments)
 (require 'faltoo-ask)
 

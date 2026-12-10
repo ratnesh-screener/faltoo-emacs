@@ -12,19 +12,21 @@
 
 ## Code map
 
-`faltoo.el` stays at the root and puts `lisp/` on the load path; every other module lives in `lisp/`.
+`faltoo.el` stays at the root and puts `lisp/` and `connectors/` on the load path. `lisp/` is the core; it talks to a CLI only through `faltoo-connector.el` and never requires `connectors/`.
 
 | File | Responsibility |
 |---|---|
 | `faltoo.el` | Entrypoint, command map, reload |
 | `faltoo-core.el` | Workspace state, source context, status, source reload, quit guard |
-| `faltoo-bridge.el` | Python bridge processes, daemon per workspace, JSONL transport |
+| `faltoo-connector.el` | The four functions the core uses to talk to a CLI: send, cancel, history, commands |
 | `python/claude_bridge.py` | Bridge CLI over `claude -p` stream-json: turn translation, history, sessions |
 | `faltoo-request.el` | Shared request and stream routing |
 | `faltoo-chat.el` | Workspace transcripts, history rendering, sub-agent views |
 | `faltoo-queue.el` | Editable workspace FIFO and consumption |
 | `faltoo-ui.el` | Faces, posframe lifecycle, shared Markdown setup, popup building blocks, input popup, streaming |
-| `faltoo-session.el` | `C-c /` session commands and the shared picker |
+| `faltoo-session.el` | `C-c /` menu of the connector's commands, and the shared picker |
+| `connectors/faltoo-claude.el` | Claude connector: turns, Claude-started turns, commands, sub-agents |
+| `connectors/faltoo-bridge.el` | Python bridge processes for the Claude connector |
 | `faltoo-prompts.el` | Saved prompts, file references, image paste |
 | `faltoo-ask.el` | Ask and last-response popups |
 | `faltoo-comments.el` | Pending comments, overlays, navigation, batch prompts |

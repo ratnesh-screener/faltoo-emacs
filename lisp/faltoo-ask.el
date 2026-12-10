@@ -2,6 +2,7 @@
 
 (require 'subr-x)
 (require 'faltoo-core)
+(require 'faltoo-connector)
 (require 'faltoo-prompts)
 (require 'faltoo-ui)
 (require 'faltoo-request)
@@ -155,7 +156,7 @@
   (let* ((workspace (faltoo-workspace))
          (message (or (gethash workspace faltoo-last-assistant-messages) "")))
     (when (string-empty-p message)
-      (dolist (item (reverse (faltoo-bridge-messages nil workspace)))
+      (dolist (item (reverse (faltoo-connector-history (faltoo-connector workspace) workspace nil)))
         (when (and (string-empty-p message)
                    (string= (alist-get 'role item) "assistant"))
           (setq message (alist-get 'text item)))))

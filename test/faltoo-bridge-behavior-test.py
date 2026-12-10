@@ -18,7 +18,7 @@ import unittest
 
 def emacs_bridge_commands() -> set[str]:
     """Bridge command names the Elisp sends, read from its calls."""
-    source = (Path(__file__).resolve().parents[1] / "lisp" / "faltoo-bridge.el").read_text()
+    source = (Path(__file__).resolve().parents[1] / "connectors" / "faltoo-bridge.el").read_text()
     return set(re.findall(r'(?:\(list|faltoo-bridge-call) "([a-z][a-z-]*)"', source))
 
 
