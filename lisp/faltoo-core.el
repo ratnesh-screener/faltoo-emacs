@@ -12,7 +12,6 @@
 (defvar faltoo-submitting-workspaces (make-hash-table :test #'equal))
 (defvar faltoo-review-files nil)
 (defvar faltoo-review-workspace nil)
-(defvar faltoo-current-review-index 0)
 (defvar faltoo-last-assistant-messages (make-hash-table :test #'equal))
 (defvar faltoo-last-rate-limits (make-hash-table :test #'equal))
 (defvar faltoo-after-reload-workspace-buffers-hook nil
@@ -169,24 +168,18 @@ The result is (BEG END START-LINE END-LINE CODE)."
   "Return labels for pending Faltoo work."
   (append
    (when (faltoo-any-submitting-p) (list "a running request"))
-   (when (fboundp 'faltoo-comments-total-count)
-     (let ((count (faltoo-comments-total-count)))
-       (when (> count 0)
-         (list (format "%d pending review comment(s)" count)))))
+   (let ((count (faltoo-comments-total-count)))
+     (when (> count 0)
+       (list (format "%d pending review comment(s)" count))))
    (let ((count (faltoo-queue-total-count)))
      (when (> count 0)
        (list (format "%d queued message(s)" count))))))
 
-(defun faltoo-has-pending-work-p ()
-  "Return non-nil when Faltoo has pending work."
-  (not (null (faltoo-pending-work-labels))))
-
 (defun faltoo-confirm-kill-emacs ()
   "Ask before quitting Emacs with pending Faltoo work."
-  (or (not (faltoo-has-pending-work-p))
-      (yes-or-no-p
-       (format "Faltoo has %s. Quit anyway? "
-               (string-join (faltoo-pending-work-labels) " and ")))))
+  (let ((labels (faltoo-pending-work-labels)))
+    (or (not labels)
+        (yes-or-no-p (format "Faltoo has %s. Quit anyway? " (string-join labels " and "))))))
 
 (add-hook 'kill-emacs-query-functions #'faltoo-confirm-kill-emacs)
 

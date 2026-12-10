@@ -30,14 +30,10 @@
 (defvar faltoo-chat-mode-map
   (let ((map (make-sparse-keymap)))
     (define-key map (kbd "C-c C-c") #'faltoo-chat-send)
-    (define-key map (kbd "C-c C-r") #'faltoo-chat-refresh)
     (define-key map (kbd "C-c C-l") #'faltoo-chat-load-more)
     (define-key map (kbd "C-c C-p") #'faltoo-chat-prev-user-message)
     (define-key map (kbd "C-c C-n") #'faltoo-chat-next-user-message)
-    (define-key map (kbd "C-c C-f") #'faltoo-insert-file-reference)
-    (define-key map (kbd "C-c C-v") #'faltoo-paste-image)
-    (define-key map (kbd "C-c /") #'faltoo-run-session-command)
-    (define-key map (kbd "C-c p") #'faltoo-insert-prompt-template)
+    (faltoo-ui-bind-input-keys map)
     map))
 
 (define-derived-mode faltoo-chat-mode markdown-mode "Faltoo"
@@ -182,11 +178,8 @@ Only tagged highlights: comments put their own overlays in transcripts too."
   "Insert history MESSAGES, grouping each answer under one Assistant heading."
   (let (assistant-active)
     (dolist (message messages)
-      (let ((role (downcase (or (alist-get 'role message) "message")))
-            (class (alist-get 'class message)))
+      (let ((role (alist-get 'role message)))
         (cond
-         ;; Live streaming intentionally omits reasoning summaries.
-         ((string= class "thinking"))
          ((string= role "user")
           (setq assistant-active nil)
           (faltoo-chat--insert-message message))
@@ -195,12 +188,9 @@ Only tagged highlights: comments put their own overlays in transcripts too."
             (faltoo-chat--insert-assistant-heading)
             (setq assistant-active t))
           (faltoo-chat--insert-message message))
-         ((string= role "assistant")
-          (faltoo-chat--insert-message message assistant-active)
-          (setq assistant-active t))
          (t
-          (setq assistant-active nil)
-          (faltoo-chat--insert-message message)))))))
+          (faltoo-chat--insert-message message assistant-active)
+          (setq assistant-active t)))))))
 
 (defvar-local faltoo-agent-fetch nil
   "Function returning the messages this read-only view shows.")
@@ -236,7 +226,7 @@ Only tagged highlights: comments put their own overlays in transcripts too."
     (pop-to-buffer (current-buffer) #'display-buffer-pop-up-window)))
 
 (defun faltoo-chat-refresh (&optional workspace)
-  "Refresh the transcript from the workspace's Claude session."
+  "Show WORKSPACE's transcript, rendered again from its CLI session."
   (interactive)
   (let ((workspace (or workspace (faltoo-workspace))))
     (pop-to-buffer (faltoo-chat-render (faltoo-connector-history (faltoo-connector workspace) workspace faltoo-chat-turns)
@@ -369,9 +359,6 @@ ROLE defaults to a user turn; a tool ROLE quotes TEXT after the last answer."
   "Append stream TEXT as a quoted transcript block, optionally with FACE."
   (faltoo-popup-append-stream-block (faltoo-chat-buffer workspace) text face))
 
-(defun faltoo-chat--duration-label (elapsed-seconds)
-  (format "%.1fs" elapsed-seconds))
-
 (defun faltoo-chat-finish-stream (&optional workspace elapsed-seconds rate-limit)
   "Finish streaming in-place and append the next editable user prompt."
   (let ((buf (get-buffer (faltoo-chat-buffer-name-for (or workspace (faltoo-workspace))))))
@@ -393,8 +380,7 @@ ROLE defaults to a user turn; a tool ROLE quotes TEXT after the last answer."
              ((looking-back "\n" nil) (insert "\n"))
              (t (insert "\n\n")))
             (when elapsed-seconds
-              (insert (format "> Assistant took: %s\n"
-                              (faltoo-chat--duration-label elapsed-seconds))))
+              (insert (format "> Assistant took: %.1fs\n" elapsed-seconds)))
             (when rate-limit
               (insert (format "> %s\n" rate-limit)))
             (when (or elapsed-seconds rate-limit)

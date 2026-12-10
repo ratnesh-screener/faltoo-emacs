@@ -408,8 +408,7 @@ The unstaged pass maps worktree to index; the staged pass uses that same map."
                             (cl-set-difference old-files new-files :test #'string=)
                           old-files)))
     (setq faltoo-review-files new-files
-          faltoo-review-workspace (and new-files workspace)
-          faltoo-current-review-index 0)
+          faltoo-review-workspace (and new-files workspace))
     (when removed-files
       (faltoo-review--close-files removed-files old-workspace))
     (unless faltoo-review-files
@@ -429,14 +428,15 @@ The unstaged pass maps worktree to index; the staged pass uses that same map."
 (defun faltoo-review--switch (delta)
   (unless faltoo-review-files
     (user-error "No Faltoo review files"))
-  (setq faltoo-current-review-index
-        (mod (+ (or (and faltoo-review-source-file
-                         (faltoo-review-file-index faltoo-review-source-file))
-                    faltoo-current-review-index)
-                delta)
-             (length faltoo-review-files)))
   (switch-to-buffer
-   (faltoo-review-buffer (nth faltoo-current-review-index faltoo-review-files))))
+   (faltoo-review-buffer
+    ;; From outside the review set, start at its first file.
+    (nth (mod (+ (or (and faltoo-review-source-file
+                          (faltoo-review-file-index faltoo-review-source-file))
+                     (- delta))
+                 delta)
+              (length faltoo-review-files))
+         faltoo-review-files))))
 
 (defun faltoo-review-next-file ()
   "Visit next Faltoo review file."
@@ -455,8 +455,7 @@ The unstaged pass maps worktree to index; the staged pass uses that same map."
         (workspace faltoo-review-workspace))
     (faltoo-review--close-files faltoo-review-files workspace)
     (setq faltoo-review-files nil
-          faltoo-review-workspace nil
-          faltoo-current-review-index 0)
+          faltoo-review-workspace nil)
     (when source
       (switch-to-buffer source))
     (faltoo-comments-refresh workspace)

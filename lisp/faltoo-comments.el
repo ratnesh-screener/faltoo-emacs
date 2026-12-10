@@ -21,8 +21,6 @@
   (let ((map (make-sparse-keymap)))
     (set-keymap-parent map faltoo-popup-mode-map)
     (define-key map (kbd "C-c C-c") #'faltoo-comment-save)
-    (define-key map (kbd "C-c C-f") #'faltoo-insert-file-reference)
-    (define-key map (kbd "C-c C-v") #'faltoo-paste-image)
     map))
 
 (define-derived-mode faltoo-comment-mode faltoo-popup-mode "Faltoo-Comment"
@@ -62,7 +60,7 @@
 (defun faltoo-comments-count (&optional workspace)
   (length (faltoo-comments--list workspace)))
 
-(defun faltoo-comments--existing (path start end &optional workspace display-start display-end display-type)
+(defun faltoo-comments--existing (path start end &optional display-start display-end display-type)
   (cl-find-if
    (lambda (comment)
      (and (string= path (faltoo-comment-path comment))
@@ -73,7 +71,7 @@
             (and (not (eq (faltoo-comment-display-type comment) 'delete))
                  (<= start (faltoo-comment-end comment))
                  (<= (faltoo-comment-start comment) end)))))
-   (faltoo-comments--list workspace)))
+   (faltoo-comments--list)))
 
 (defun faltoo-comments--source-buffer (comment)
   (or (and (buffer-live-p (faltoo-comment-source-buffer comment))
@@ -167,7 +165,7 @@ Prefer its worktree row: deleted rows above it carry the same line number."
                            (line-number-at-pos (nth 1 range))))
          (display-type (and display-start
                             (get-text-property (nth 0 range) 'faltoo-review-line-type)))
-         (existing (faltoo-comments--existing path start end nil
+         (existing (faltoo-comments--existing path start end
                                               display-start display-end display-type))
          (target (or existing (make-faltoo-comment :file file :path path :start start :end end :code code)))
          (buf (faltoo-popup-buffer "*Faltoo Comment*" #'faltoo-comment-mode)))
@@ -180,7 +178,6 @@ Prefer its worktree row: deleted rows above it carry the same line number."
             faltoo-comment-target target
             faltoo-buffer-workspace workspace)
       (let ((inhibit-read-only t))
-        (erase-buffer)
         (faltoo-compose-insert-title (cond (chat "Faltoo Transcript Comment")
                                            (file-level "Faltoo File Comment")
                                            (t "Faltoo Review Comment")))
@@ -303,7 +300,7 @@ Prefer its worktree row: deleted rows above it carry the same line number."
          ((bound-and-true-p faltoo-review-source-file)
           (let ((display-line (line-number-at-pos))
                 (type (get-text-property (line-beginning-position) 'faltoo-review-line-type)))
-            (faltoo-comments--existing (faltoo-current-file) line line nil
+            (faltoo-comments--existing (faltoo-current-file) line line
                                        display-line display-line type)))
          (buffer-file-name
           (faltoo-comments--existing (faltoo-current-file) line line))

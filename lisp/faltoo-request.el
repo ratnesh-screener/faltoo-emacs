@@ -14,11 +14,6 @@
   "Per workspace, answer text not yet shown: (TIMER POPUP-BUFFER . CHUNKS).
 Chunks are batched, newest first, so fast streams redraw once per delay.")
 
-(defun faltoo-request-ensure-idle (&optional workspace)
-  "Signal when another Faltoo request is already running for WORKSPACE."
-  (when (faltoo-workspace-submitting-p (or workspace (faltoo-workspace)))
-    (user-error "Faltoo request already running for this workspace")))
-
 (defun faltoo-request--flush-answer (workspace)
   "Show WORKSPACE's batched answer text in its transcript and popup."
   (when-let* ((pending (gethash workspace faltoo-request-pending)))
@@ -60,7 +55,7 @@ Chunks are batched, newest first, so fast streams redraw once per delay.")
 
 (defun faltoo-request--route-event (event workspace popup-buffer)
   (let ((text (or (alist-get 'text event) "")))
-    (pcase (or (alist-get 'classes event) (alist-get 'type event))
+    (pcase (alist-get 'classes event)
       ("answer" (faltoo-request--queue-answer workspace popup-buffer text))
       ("rate-limit" (puthash workspace text faltoo-last-rate-limits))
       ("error" (faltoo-request--block workspace popup-buffer (format "Error: %s" (string-trim text))
@@ -81,9 +76,9 @@ START is called with the event and completion callbacks."
     (funcall
      start
      (lambda (event)
-              ;; The footer shows this answer's rate limit, if it reported one.
-              (when (equal (alist-get 'classes event) "rate-limit")
-                (setq rate-limit (alist-get 'text event)))
+       ;; The footer shows this answer's rate limit, if it reported one.
+       (when (equal (alist-get 'classes event) "rate-limit")
+         (setq rate-limit (alist-get 'text event)))
        (faltoo-request--route-event event workspace popup-buffer))
      (lambda (ok)
        (let ((cancelled (gethash workspace faltoo-request-cancelled)))

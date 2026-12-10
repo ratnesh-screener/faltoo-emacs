@@ -16,10 +16,6 @@
   (let ((map (make-sparse-keymap)))
     (set-keymap-parent map faltoo-popup-mode-map)
     (define-key map (kbd "C-c C-c") #'faltoo-ask-send)
-    (define-key map (kbd "C-c C-f") #'faltoo-insert-file-reference)
-    (define-key map (kbd "C-c C-v") #'faltoo-paste-image)
-    (define-key map (kbd "C-c /") #'faltoo-run-session-command)
-    (define-key map (kbd "C-c p") #'faltoo-insert-prompt-template)
     map))
 
 (define-derived-mode faltoo-ask-mode faltoo-popup-mode "Faltoo-Ask"
@@ -59,15 +55,13 @@
   (interactive)
   (let* ((workspace (faltoo-workspace))
          (context (faltoo-ask--context))
-         (buf (faltoo-popup-buffer faltoo-popup-buffer #'faltoo-ask-mode)))
+         (buf (faltoo-popup-buffer "*Faltoo Popup*" #'faltoo-ask-mode)))
     (with-current-buffer buf
       (setq default-directory workspace
             faltoo-ask-context context
             faltoo-buffer-workspace workspace
             faltoo-ask-sent nil)
-      (let ((inhibit-read-only t))
-        (erase-buffer)
-        (faltoo-ask--insert-prompt context)))
+      (faltoo-ask--insert-prompt context))
     (faltoo-popup-show buf 100 28)))
 
 (defun faltoo-ask--question-text ()
@@ -111,10 +105,9 @@
       (user-error "Question is empty"))
     (setq faltoo-ask-sent t)
     (faltoo-popup-deactivate-return-mark)
-    (with-current-buffer buf
-      (let ((inhibit-read-only t))
-        (goto-char (point-max))
-        (faltoo-compose-insert-section "Assistant")))
+    (let ((inhibit-read-only t))
+      (goto-char (point-max))
+      (faltoo-compose-insert-section "Assistant"))
     (faltoo-request-message
      message buf
      (lambda (ok)
@@ -154,13 +147,12 @@
   (interactive)
   (let* ((workspace (faltoo-workspace))
          (message (or (gethash workspace faltoo-last-assistant-messages) "")))
+    ;; Nothing streamed in this Emacs yet: the session's last answer.
     (when (string-empty-p message)
-      (dolist (item (reverse (faltoo-connector-history (faltoo-connector workspace) workspace nil)))
-        (when (and (string-empty-p message)
-                   (string= (alist-get 'role item) "assistant"))
-          (setq message (alist-get 'text item)))))
-    (when (string-empty-p message)
-      (user-error "No assistant response yet"))
+      (setq message (alist-get 'text (or (seq-find (lambda (item) (equal (alist-get 'role item) "assistant"))
+                                                   (reverse (faltoo-connector-history
+                                                             (faltoo-connector workspace) workspace nil)))
+                                         (user-error "No assistant response yet")))))
     (let* ((buf (get-buffer-create (faltoo-last-response-buffer-name workspace)))
            (follow-up (if (and (buffer-live-p buf)
                                (with-current-buffer buf faltoo-ask-question-marker))

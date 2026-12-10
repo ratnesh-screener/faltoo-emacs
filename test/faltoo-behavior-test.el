@@ -936,8 +936,6 @@ Task completed."
       ;; When sending the prompt.
       (cl-letf (((symbol-function 'faltoo-claude-reset)
                  (lambda () (setq reset-called t)))
-                ((symbol-function 'faltoo-request-ensure-idle)
-                 (lambda (&optional _workspace)))
                 ((symbol-function 'faltoo-request-message)
                  (lambda (text &rest _args) (setq captured-text text))))
         (faltoo-chat-send)))
@@ -1018,8 +1016,7 @@ Task completed."
          live loaded)
     (unwind-protect
         (progn
-          ;; Given one live response contains answer and tool events while
-          ;; omitting its reasoning event.
+          ;; Given one live response contains answer and tool events.
           (with-current-buffer (faltoo-chat-render nil workspace)
             (insert "Inspect this code.
 
@@ -1029,11 +1026,6 @@ Task completed."
            '((classes . "answer") (text . "I will inspect it.
 
 ")) workspace nil)
-          (faltoo-request--route-event
-           '((classes . "thinking") (text . "Reasoning summary: check the architecture.
-
-"))
-           workspace nil)
           (faltoo-request--route-event
            '((classes . "tool") (text . "Shell: inspect repository")) workspace nil)
           (faltoo-request--route-event
@@ -1057,8 +1049,6 @@ Task completed."
               (faltoo-chat-render
                `(((role . "user") (text . "Inspect this code."))
                  ((role . "assistant") (class . "answer") (text . "I will inspect it."))
-                 ((role . "assistant") (class . "thinking")
-                  (text . "Reasoning summary: check the architecture."))
                  ((role . "tool") (class . "tool") (text . "Shell: inspect repository"))
                  ((role . "tool") (class . "tool") (text . "Web search: relevant API"))
                  ((role . "assistant") (class . "answer")
@@ -2402,7 +2392,7 @@ hello
                                             "\n```\n\nExplain this"))))))
           ;; When Ask is opened and sent, its full-line context is preserved.
           (faltoo-ask)
-          (with-current-buffer faltoo-popup-buffer
+          (with-current-buffer "*Faltoo Popup*"
             (should (string-match-p "Your response" (buffer-string)))
             (should-not (string-match-p "Range:" (buffer-string)))
             (insert "Explain this")
@@ -2921,8 +2911,7 @@ old three
    (lambda (file root)
      ;; Given a generated review buffer contains a replacement row.
      (setq faltoo-comments (make-hash-table :test #'equal)
-           faltoo-review-files (list (file-truename file))
-           faltoo-current-review-index 0)
+           faltoo-review-files (list (file-truename file)))
      (cl-letf (((symbol-function 'faltoo-test--patch)
                 (lambda (_relative &optional cached)
                   (if cached "" "@@ -1 +1 @@
@@ -3320,8 +3309,7 @@ old three
     (faltoo-comments--set (list (make-faltoo-comment :file "x" :path "x" :start 1 :end 1 :text "note")))
 
     ;; Then Faltoo reports pending work before Emacs quits.
-    (should (faltoo-has-pending-work-p))
-    (should (equal (faltoo-pending-work-labels) '("1 pending review comment(s)")))))
+        (should (equal (faltoo-pending-work-labels) '("1 pending review comment(s)")))))
 
 
 ;;; Buffer reload specs
@@ -3333,8 +3321,7 @@ old three
     (unwind-protect
         (progn
           (faltoo-queue-add "queued prompt" root)
-          (should (faltoo-has-pending-work-p))
-          (should (member "1 queued message(s)" (faltoo-pending-work-labels))))
+                    (should (member "1 queued message(s)" (faltoo-pending-work-labels))))
       (with-current-buffer (faltoo-queue-buffer root)
         (erase-buffer))
       (kill-buffer (faltoo-queue-buffer-name-for root))

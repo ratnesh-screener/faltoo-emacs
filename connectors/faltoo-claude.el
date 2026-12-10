@@ -411,7 +411,7 @@ The prompt returns to the queue, paused, as the failed answer pauses it."
 
 (defun faltoo-claude--open-turn ()
   (let ((workspace faltoo-claude--workspace)
-        (sent faltoo-claude--sent))
+        sent)
     (cond
      ;; Stands in for the echo Claude does not send for slash commands.
      (faltoo-claude--command (faltoo-claude--echo faltoo-claude--command))

@@ -68,8 +68,6 @@
 
 ;;; Popups
 
-(defvar faltoo-popup-buffer "*Faltoo Popup*")
-
 (defvar-local faltoo-popup-return-window nil)
 (defvar-local faltoo-ui-stream-after-block nil
   "Non-nil when a stream's last output was a quoted block.")
@@ -100,10 +98,20 @@ Claude writes tables unpadded; tables inside code blocks stay as written."
           (goto-char (markdown-table-end))))
       (set-marker end nil))))
 
+(declare-function faltoo-run-session-command "faltoo-session")
+
+(defun faltoo-ui-bind-input-keys (map)
+  "Bind in MAP the keys every Faltoo text input shares."
+  (define-key map (kbd "C-c C-f") #'faltoo-insert-file-reference)
+  (define-key map (kbd "C-c C-v") #'faltoo-paste-image)
+  (define-key map (kbd "C-c p") #'faltoo-insert-prompt-template)
+  (define-key map (kbd "C-c /") #'faltoo-run-session-command))
+
 (defvar faltoo-popup-mode-map
   (let ((map (make-sparse-keymap)))
     (define-key map (kbd "C-c C-k") #'faltoo-popup-close)
     (define-key map (kbd "C-g") #'faltoo-popup-close)
+    (faltoo-ui-bind-input-keys map)
     map))
 
 (define-derived-mode faltoo-popup-mode markdown-mode "Faltoo-Popup"
@@ -278,8 +286,6 @@ When PRESERVE-READER-POSITION is non-nil, keep existing window scroll and point.
   (let ((map (make-sparse-keymap)))
     (set-keymap-parent map faltoo-popup-mode-map)
     (define-key map (kbd "C-c C-c") #'faltoo-input-submit)
-    (define-key map (kbd "C-c C-f") #'faltoo-insert-file-reference)
-    (define-key map (kbd "C-c C-v") #'faltoo-paste-image)
     map))
 
 (define-derived-mode faltoo-input-mode faltoo-popup-mode "Faltoo-Input"
