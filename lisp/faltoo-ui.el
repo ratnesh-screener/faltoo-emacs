@@ -83,6 +83,8 @@
 (defun faltoo-ui-enable-pretty-markdown ()
   "Use Markdown mode as a lightweight rendered view while keeping text editable."
   (setq-local markdown-hide-markup t)
+  ;; `markdown-mode' checks `markdown-hide-markup' before derived modes run.
+  (add-to-invisibility-spec 'markdown-markup)
   (setq-local markdown-fontify-code-blocks-natively t)
   (setq-local markdown-fontify-whole-heading-line t)
   (setq-local markdown-header-scaling t)

@@ -39,14 +39,22 @@
   (let ((chat (faltoo-chat-render nil))
         (popup (faltoo-popup-buffer "*Faltoo Pretty Markdown Test*" #'faltoo-popup-mode)))
 
-    ;; Then both use markdown-mode with local pretty-rendering settings enabled.
+    ;; Then both use markdown-mode with local pretty-rendering settings enabled and active.
     (dolist (buf (list chat popup))
       (with-current-buffer buf
         (should (derived-mode-p 'markdown-mode))
         (should markdown-hide-markup)
+        (should (memq 'markdown-markup buffer-invisibility-spec))
         (should markdown-fontify-code-blocks-natively)
         (should markdown-fontify-whole-heading-line)
-        (should markdown-header-scaling)))))
+        (should markdown-header-scaling)
+        (let ((inhibit-read-only t))
+          (erase-buffer)
+          (insert "See [faltoo-ui.el](file:///tmp/faltoo-ui.el#L1) here."))
+        (font-lock-mode 1)
+        (font-lock-ensure)
+        (should (invisible-p (save-excursion (goto-char (point-min)) (search-forward "file://") (match-beginning 0))))
+        (should-not (invisible-p (save-excursion (goto-char (point-min)) (search-forward "faltoo-ui.el") (match-beginning 0))))))))
 
 (ert-deftest faltoo-markdown-modes-remap-heading-and-quote-faces-without-resizing-text ()
   "Scenario: Pretty Markdown keeps heading sizes from fighting the user's theme."
