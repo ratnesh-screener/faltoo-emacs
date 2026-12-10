@@ -224,4 +224,24 @@ PROMPT-REPLIES takes a prompt's text and request id and returns agy's messages."
         (faltoo-agy-reset)
         (should (equal (faltoo-workspace-setting workspace 'agy-session) "s1"))))))
 
+(ert-deftest faltoo-agy-tool-summaries-describe-calls-by-their-input ()
+  "Scenario: agy tool lines use the call's input, not its raw title, with repo paths relative."
+  (let ((workspace "/repo/"))
+    (pcase-dolist (`(,update ,expected)
+                   '((((kind . "execute") (title . "python3 -c '\n...'")
+                       (rawInput . ((CommandLine . "python3 -c '\n...'") (toolSummary . "Probe agy acp"))))
+                      "Execute: Probe agy acp")
+                     ;; A blank summary falls through to the next key.
+                     (((kind . "execute") (rawInput . ((toolSummary . "  ") (CommandLine . "git status"))))
+                      "Execute: git status")
+                     (((kind . "read") (title . "File docs/design.md") (rawInput . ((Path . "/repo/docs/design.md"))))
+                      "Read: docs/design.md")
+                     (((kind . "read") (title . "File ../../etc/hosts") (rawInput . ((Path . "/etc/hosts"))))
+                      "Read: /etc/hosts")
+                     ;; Without input, the first location stands in.
+                     (((kind . "edit") (title . "File foo.el") (locations . (((path . "/repo/foo.el")))))
+                      "Edit: foo.el")
+                     (((kind . "read") (title . "")) "Read")))
+      (should (equal (faltoo-agy--tool-summary update workspace) expected)))))
+
 ;;; faltoo-agy-test.el ends here

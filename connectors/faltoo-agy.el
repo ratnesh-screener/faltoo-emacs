@@ -150,6 +150,25 @@ ON-REPLY takes the response, in PROCESS's buffer."
      ((equal method "session/update")
       (faltoo-agy--update (alist-get 'update (alist-get 'params message)))))))
 
+(defconst faltoo-agy--tool-detail-keys
+  '(toolSummary description Path path file_path CommandLine command query pattern url Role Prompt prompt)
+  "Tool input keys whose first non-blank string describes a tool call.")
+
+(defun faltoo-agy--tool-summary (update workspace)
+  "Return a one-line summary of tool-call UPDATE, WORKSPACE paths made relative.
+ACP's title is a fallback: agy's titles are raw multi-line commands or paths
+relative to its own folder."
+  (let* ((input (alist-get 'rawInput update))
+         (key (seq-find (lambda (key)
+                          (let ((value (alist-get key input)))
+                            (and (stringp value) (not (string-blank-p value)))))
+                        faltoo-agy--tool-detail-keys))
+         (location (alist-get 'path (car (alist-get 'locations update)))))
+    (faltoo-connector-tool-line (capitalize (or (alist-get 'kind update) "other"))
+                                (if key (alist-get key input) (or location (alist-get 'title update)))
+                                workspace
+                                (if key (memq key '(Path path file_path)) location))))
+
 (defun faltoo-agy--update (update)
   "Record session UPDATE in the history, and stream it into the running prompt."
   (let ((text (alist-get 'text (alist-get 'content update))))
@@ -160,8 +179,7 @@ ON-REPLY takes the response, in PROCESS's buffer."
        (faltoo-agy--add "assistant" text)
        (faltoo-agy--emit "answer" text))
       ("tool_call"
-       (let ((summary (format "%s: %s" (capitalize (or (alist-get 'kind update) "other"))
-                              (alist-get 'title update))))
+       (let ((summary (faltoo-agy--tool-summary update faltoo-agy--workspace)))
          (push `((role . "tool") (text . ,summary)) faltoo-agy--messages)
          (faltoo-agy--emit "tool" summary)))
       ("available_commands_update" (setq faltoo-agy--commands (alist-get 'availableCommands update)))

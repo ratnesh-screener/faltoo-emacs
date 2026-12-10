@@ -124,17 +124,13 @@ A compaction resets them; Claude itself auto-compacts near its limit."
   "Return a one-line summary of tool-use BLOCK, with WORKSPACE paths made relative."
   (let* ((input (alist-get 'input block))
          (key (seq-find (lambda (key) (stringp (alist-get key input))) faltoo-claude--tool-detail-keys))
-         (detail (if key (alist-get key input) ""))
          (name (alist-get 'name block)))
-    (when (and (memq key '(file_path path)) (string-prefix-p (file-name-as-directory workspace) detail))
-      (setq detail (file-relative-name detail workspace)))
-    (setq detail (truncate-string-to-width (string-join (split-string detail) " ") 200))
     (when (member name '("Agent" "Task"))
       ;; The model asked for, else the type whose definition (or the parent) decides.
       (setq name (format "%s (%s)" name (or (alist-get 'model input)
                                             (concat (or (alist-get 'subagent_type input) "agent")
                                                     " · default model")))))
-    (if (string-empty-p detail) name (format "%s: %s" name detail))))
+    (faltoo-connector-tool-line name (alist-get key input) workspace (memq key '(file_path path)))))
 
 (defun faltoo-claude--notice (text)
   "Return the summary of <task-notification> TEXT, or the generic notice."

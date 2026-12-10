@@ -62,6 +62,15 @@ Tool results arrive as single lines of megabytes, so only new text is scanned."
             (funcall handle (json-parse-string line :object-type 'alist :array-type 'list
                                                :null-object nil :false-object nil))))))))
 
+(defun faltoo-connector-tool-line (name detail workspace path)
+  "Return a one-line summary of tool NAME with DETAIL, or NAME alone without one.
+When PATH, DETAIL is a file path, shown relative inside WORKSPACE."
+  (when (and path (string-prefix-p (file-name-as-directory workspace) detail))
+    (setq detail (file-relative-name detail workspace)))
+  ;; Commands can span lines and run long; a summary stays one short line.
+  (setq detail (truncate-string-to-width (string-join (split-string (or detail "")) " ") 200))
+  (if (string-empty-p detail) name (format "%s: %s" name detail)))
+
 (defun faltoo-connector-last-turns (messages turns)
   "Return MESSAGES from the TURNS-th last user message on, or all of them."
   (let ((users (cl-loop for message in messages for index from 0

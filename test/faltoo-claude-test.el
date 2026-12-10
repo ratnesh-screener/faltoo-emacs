@@ -88,12 +88,15 @@ Binds `root' and `workspace', a repo folder inside it."
 (ert-deftest faltoo-claude-tool-summaries-show-repo-paths-relative-to-the-workspace ()
   "Scenario: Tool summaries name repo files by repo path and others in full."
   (pcase-dolist (`(,block ,expected)
-                  '((((name . "Read") (input . ((file_path . "/repo/docs/guide.md")))) "Read: docs/guide.md")
+                  `((((name . "Read") (input . ((file_path . "/repo/docs/guide.md")))) "Read: docs/guide.md")
                     (((name . "Grep") (input . ((pattern . "defun") (path . "/repo/python")))) "Grep: defun")
                     (((name . "Glob") (input . ((path . "/repo/test")))) "Glob: test")
                     (((name . "Read") (input . ((file_path . "/tmp/task.output")))) "Read: /tmp/task.output")
                     (((name . "Read") (input . ((file_path . "/repository/x.el")))) "Read: /repository/x.el")
                     (((name . "TodoWrite") (input . ((todos)))) "TodoWrite")
+                    ;; Commands collapse onto one line of at most 200 characters.
+                    (((name . "Bash") (input . ((command . ,(concat "git log\n  " (make-string 300 ?x))))))
+                     ,(concat "Bash: git log " (make-string 192 ?x)))
                     ;; Sub-agents name the model asked for, else their type, whose definition decides.
                     (((name . "Agent") (input . ((description . "Map clients") (subagent_type . "Explore") (model . "sonnet"))))
                      "Agent (sonnet): Map clients")
