@@ -31,8 +31,9 @@ Needs Emacs 30.2, `posframe`, `magit`, `markdown-mode`, Git, the system
 - **Queue**: every prompt and comment batch goes through one editable
   queue per workspace. Success sends the next entry; a cancel or an error
   pauses it.
-- The mode line shows the workspace's state, e.g. `Claude:answering`.
-  Emacs asks before quitting with work pending.
+- The mode line shows the workspace's CLI and state, e.g.
+  `Claude:answering`; after `/model`, the model picked, e.g.
+  `Opus 5.5:answering`. Emacs asks before quitting with work pending.
 
 ## Keys
 

@@ -45,6 +45,9 @@ ANNOTATION returns an item's completion annotation. A repeated label gets
     ;; The running answer belongs to the old connector.
     (when (faltoo-workspace-submitting-p workspace)
       (user-error "Wait for the running answer to finish"))
+    ;; The model picked belongs to the CLI left.
+    (unless (eq connector (faltoo-connector workspace))
+      (faltoo-set-workspace-setting workspace 'model nil))
     (faltoo-set-workspace-setting workspace 'connector connector)
     (faltoo-chat-refresh workspace)))
 

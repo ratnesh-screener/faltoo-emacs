@@ -139,8 +139,11 @@ Binds `root' and `workspace', a repo folder inside it."
         ;; When naming it, its title follows.
         (faltoo-claude-name "Bridge fix")
         (should (equal (faltoo-claude--title (funcall file "plain")) "Bridge fix"))
-        ;; When resetting, a new session is chosen that cannot be named before its first message.
+        ;; When resetting, a new session is chosen, without the old one's model,
+        ;; and it cannot be named before its first message.
+        (faltoo-set-workspace-setting workspace 'model "Opus 5.5")
         (faltoo-claude-reset)
+        (should-not (faltoo-workspace-setting workspace 'model))
         (should-not (member (faltoo-claude--session-id workspace) '("named" "auto" "plain")))
         (should-error (faltoo-claude-name "Too early") :type 'user-error)))))
 
@@ -619,7 +622,8 @@ Binds `written', a function returning the messages written to it."
       (should (equal (reverse shown)
                      '((("Opus 5.5" "Sonnet 5.5") ("  current · Complex work" "  Everyday tasks"))
                        (("low" "medium" "max") ("" "  current" "")))))
-      ;; And Claude switched live, and its restart keeps the choices.
+      ;; And Claude switched live, the mode line names the model, and a restart keeps the choices.
+      (should (equal (faltoo-workspace-setting workspace 'model) "Sonnet 5.5"))
       (should (equal (seq-remove (lambda (request) (member (alist-get 'subtype request) '("list_models" "get_settings")))
                                  (reverse requests))
                      '(((subtype . "set_model") (model . "sonnet"))

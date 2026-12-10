@@ -38,16 +38,20 @@
       (delete-directory root t))))
 
 (ert-deftest faltoo-status-shows-answering-only-for-current-workspace ()
-  "Scenario: Mode-line answering status follows the current repo session."
+  "Scenario: Mode-line status shows the workspace's model (or CLI fallback) and active state."
   (faltoo-test--with-two-temp-git-files
    (lambda (file-a root-a file-b _root-b)
-     (let ((faltoo-submitting-workspaces (make-hash-table :test #'equal)))
+     (let ((faltoo-submitting-workspaces (make-hash-table :test #'equal))
+           (ws-a (file-truename root-a)))
        ;; Given repo A has a running request and repo B does not.
-       (faltoo-set-workspace-submitting (file-truename root-a) t)
+       (faltoo-set-workspace-submitting ws-a t)
 
-       ;; Then repo A shows answering, but repo B is not blocked/status-marked.
+       ;; Then repo A falls back to the connector name until a model is known, and repo B stays idle.
        (with-current-buffer (find-file-noselect file-a)
-         (should (string-match-p "answering" (faltoo-status-string))))
+         (should (equal (faltoo-status-string) " Claude:answering"))
+         ;; And once a model is recorded, the mode line shows it as is.
+         (faltoo-set-workspace-setting ws-a 'model "Gemini 4 Neon")
+         (should (equal (faltoo-status-string) " Gemini 4 Neon:answering")))
        (with-current-buffer (find-file-noselect file-b)
          (should-not (string-match-p "answering" (faltoo-status-string))))))))
 

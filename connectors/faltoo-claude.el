@@ -622,6 +622,7 @@ The next prompt starts it again."
   ;; The model and effort picked belong to the session left.
   (faltoo-set-workspace-setting workspace 'claude-model nil)
   (faltoo-set-workspace-setting workspace 'claude-effort nil)
+  (faltoo-set-workspace-setting workspace 'model nil)
   (faltoo-chat-refresh workspace))
 
 (defun faltoo-claude-reset ()
@@ -711,6 +712,8 @@ Claude switches only the running process; restarts pass the choice as flags."
                            (alist-get 'description model))))))
     (faltoo-claude--apply workspace 'claude-model (alist-get 'value model)
                           `((subtype . "set_model") (model . ,(alist-get 'value model))))
+    ;; The mode line shows the readable name.
+    (faltoo-set-workspace-setting workspace 'model (alist-get 'displayName model))
     (message "Claude model: %s" (alist-get 'displayName model))))
 
 (defun faltoo-claude-effort ()

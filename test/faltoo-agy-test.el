@@ -190,10 +190,11 @@ PROMPT-REPLIES takes a prompt's text and request id and returns agy's messages."
         (call-interactively (cdr (assoc "/compact" commands)))
         (should (equal (alist-get 'text (car (alist-get 'prompt (alist-get 'params (car (last (funcall written)))))))
                        "/compact keep the plan"))
-        ;; When picking a model, agy sets it.
+        ;; When picking a model, agy sets it and the mode line names it.
         (call-interactively (cdr (assoc "/model" commands)))
         (should (equal (alist-get 'params (car (last (funcall written))))
-                       '((sessionId . "s1") (configId . "model") (value . "carbon"))))))))
+                       '((sessionId . "s1") (configId . "model") (value . "carbon"))))
+        (should (equal (faltoo-workspace-setting workspace 'model) "Gemini Carbon"))))))
 
 (ert-deftest faltoo-agy-resume-and-reset-switch-the-workspace-session ()
   "Scenario: /resume lists this workspace's agy sessions only; /reset starts a new one."

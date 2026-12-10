@@ -152,10 +152,13 @@
         (cl-letf (((symbol-function 'faltoo-workspace) (lambda () "/repo-a/"))
                   ((symbol-function 'faltoo-chat-refresh) (lambda (workspace) (setq refreshed workspace)))
                   ((symbol-function 'completing-read) (lambda (&rest _) "agy")))
+          ;; Given repo A had a model saved from the previous connector.
+          (faltoo-set-workspace-setting "/repo-a/" 'model "claude-opus-5-5")
           ;; When choosing agy in one workspace.
           (call-interactively #'faltoo-choose-connector)
-          ;; Then it uses agy and shows its transcript, while another keeps the default.
+          ;; Then it uses agy, clears the old model, and shows its transcript, while another keeps the default.
           (should (eq (faltoo-connector "/repo-a/") 'agy))
+          (should-not (faltoo-workspace-setting "/repo-a/" 'model))
           (should (eq (faltoo-connector "/repo-b/") 'claude))
           (should (equal refreshed "/repo-a/"))
           ;; And after a restart the choice is read back.

@@ -277,6 +277,9 @@ relative to its own folder."
                        (faltoo-agy--call process "session/set_config_option"
                                          `((sessionId . ,faltoo-agy--session) (configId . ,(alist-get 'id option))
                                            (value . ,(alist-get 'value choice)))))))
+    ;; The mode line shows the model picked.
+    (when (equal (alist-get 'id option) "model")
+      (faltoo-set-workspace-setting workspace 'model (alist-get 'name choice)))
     (message "agy %s: %s" (downcase (alist-get 'name option)) (alist-get 'name choice))))
 
 (defun faltoo-agy--switch (workspace session-id)
@@ -285,6 +288,8 @@ relative to its own folder."
   (when (faltoo-workspace-submitting-p workspace)
     (user-error "Wait for the running answer to finish"))
   (faltoo-agy--open (faltoo-agy--process workspace) session-id)
+  ;; The model picked belongs to the session left.
+  (faltoo-set-workspace-setting workspace 'model nil)
   (faltoo-chat-refresh workspace))
 
 (defun faltoo-agy-reset ()
