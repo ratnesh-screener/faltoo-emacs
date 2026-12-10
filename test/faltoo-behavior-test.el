@@ -3511,3 +3511,23 @@ old three
           (setq faltoo-workspace-settings (faltoo-read-workspace-settings))
           (should (eq (faltoo-connector "/repo-a/") 'agy)))
       (delete-directory dir t))))
+
+(ert-deftest faltoo-next-and-previous-comment-step-through-the-buffer-and-wrap ()
+  "Scenario: Comment navigation visits each comment in line order, wrapping at the ends."
+  (faltoo-test--with-temp-git-file
+   (mapcar (lambda (n) (format "line %d" n)) (number-sequence 1 30))
+   (lambda (file _root)
+     (let ((faltoo-comments (make-hash-table :test #'equal)))
+       ;; Given comments on lines 5 and 20.
+       (faltoo-comments--set
+        (mapcar (lambda (line) (make-faltoo-comment :path (file-truename file) :start line :end line :text "x"))
+                '(20 5)))
+       (pcase-dolist (`(,command ,from ,to) '((faltoo-next-comment 1 5) (faltoo-next-comment 5 20)
+                                              (faltoo-next-comment 10 20) (faltoo-next-comment 20 5)
+                                              (faltoo-prev-comment 30 20) (faltoo-prev-comment 20 5)
+                                              (faltoo-prev-comment 10 5) (faltoo-prev-comment 5 20)))
+         (goto-char (point-min))
+         (forward-line (1- from))
+         (funcall command)
+         (ert-info ((format "%s from line %d" command from))
+           (should (= (line-number-at-pos) to))))))))
