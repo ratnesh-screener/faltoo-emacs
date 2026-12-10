@@ -7,7 +7,7 @@
 
 (defconst faltoo-bridge-root
   (file-name-directory (or load-file-name buffer-file-name))
-  "Root directory of the Faltoo Emacs package.")
+  "Directory of this file; the bridge script is in ../python.")
 
 (defcustom faltoo-python-command "python3"
   "Python that runs the Claude bridge; it needs only the standard library."
@@ -41,7 +41,7 @@ EVENT confirms a sent prompt, echoes it, notifies, or starts a turn.")
 (defun faltoo-bridge--command (args)
   "Return the bridge command line running ARGS."
   (append (list faltoo-python-command
-                (expand-file-name "python/claude_bridge.py" faltoo-bridge-root)
+                (expand-file-name "../python/claude_bridge.py" faltoo-bridge-root)
                 "--claude" (or (executable-find faltoo-claude-command)
                                (user-error "Claude Code not found in PATH: %s" faltoo-claude-command)))
           args))

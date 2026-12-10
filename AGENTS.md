@@ -12,6 +12,8 @@
 
 ## Code map
 
+`faltoo.el` stays at the root and puts `lisp/` on the load path; every other module lives in `lisp/`.
+
 | File | Responsibility |
 |---|---|
 | `faltoo.el` | Entrypoint, command map, reload |

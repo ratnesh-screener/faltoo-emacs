@@ -2,6 +2,10 @@
 
 ;; Package-Requires: ((emacs "30.2") (posframe "1.4.4") (magit "4.0.0") (markdown-mode "2.7"))
 
+(defconst faltoo-root (file-name-directory (or load-file-name buffer-file-name)))
+
+(add-to-list 'load-path (expand-file-name "lisp" faltoo-root))
+
 (require 'faltoo-core)
 (require 'faltoo-bridge)
 (require 'faltoo-faces)
@@ -15,22 +19,21 @@
 (require 'faltoo-review)
 (require 'faltoo-quit)
 
-(defconst faltoo-root (file-name-directory (or load-file-name buffer-file-name)))
-
 (defconst faltoo-reload-files
-  '("faltoo-core.el"
-    "faltoo-faces.el"
-    "faltoo-ui.el"
-    "faltoo-compose.el"
-    "faltoo-bridge.el"
-    "faltoo-chat.el"
-    "faltoo-queue.el"
-    "faltoo-request.el"
-    "faltoo-ask.el"
-    "faltoo-comments.el"
-    "faltoo-review.el"
-    "faltoo-quit.el"
-    "faltoo.el"))
+  '("lisp/faltoo-core.el"
+    "lisp/faltoo-faces.el"
+    "lisp/faltoo-ui.el"
+    "lisp/faltoo-compose.el"
+    "lisp/faltoo-bridge.el"
+    "lisp/faltoo-chat.el"
+    "lisp/faltoo-queue.el"
+    "lisp/faltoo-request.el"
+    "lisp/faltoo-ask.el"
+    "lisp/faltoo-comments.el"
+    "lisp/faltoo-review.el"
+    "lisp/faltoo-quit.el"
+    "faltoo.el")
+  "Files `faltoo-reload' loads, in dependency order, relative to `faltoo-root'.")
 
 (defun faltoo-reload ()
   "Reload Faltoo Emacs without restarting Emacs."

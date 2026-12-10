@@ -4,6 +4,7 @@
 (load-file "test/faltoo-magit-fixture.el")
 (require 'benchmark)
 (add-to-list 'load-path default-directory)
+(add-to-list 'load-path (expand-file-name "lisp"))
 
 (define-derived-mode markdown-mode text-mode "Markdown")
 ;; The stub knows no tables.

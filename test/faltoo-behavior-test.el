@@ -3,6 +3,7 @@
 (require 'ert)
 (load-file "test/faltoo-magit-fixture.el")
 (add-to-list 'load-path default-directory)
+(add-to-list 'load-path (expand-file-name "lisp"))
 
 (define-derived-mode markdown-mode text-mode "Markdown")
 ;; The stub knows no tables; table alignment is specced with the real package.
@@ -2485,7 +2486,7 @@ removed")
         (progn
           (define-key faltoo-review-mode-map (kbd "R") nil)
           (define-key faltoo-review-mode-map (kbd "z") #'ignore)
-          (load-file (expand-file-name "faltoo-review.el" faltoo-root))
+          (load-file (expand-file-name "lisp/faltoo-review.el" faltoo-root))
           (should (eq (lookup-key faltoo-review-mode-map (kbd "R"))
                       #'faltoo-review-unstaged))
           (should-not (lookup-key faltoo-review-mode-map (kbd "z"))))

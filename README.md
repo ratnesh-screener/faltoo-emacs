@@ -114,7 +114,7 @@ emacs -Q --batch -l test/faltoo-review-git-test.el -f ert-run-tests-batch-and-ex
 python3 test/faltoo-bridge-behavior-test.py
 emacs -Q --batch -l test/load-smoke.el
 emacs -Q --batch -l test/byte-compile-smoke.el
-rm -f *.elc
+rm -f *.elc lisp/*.elc
 ```
 
 The real-Git suite checks index/worktree contents using installed Magit, not mocked Git success. Architecture is documented in `docs/design-decisions.md`; contributor instructions are in `AGENTS.md`.

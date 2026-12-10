@@ -1,5 +1,6 @@
 ;;; byte-compile-smoke.el -*- lexical-binding: t; -*-
 (add-to-list 'load-path default-directory)
+(add-to-list 'load-path (expand-file-name "lisp"))
 (require 'package)
 (package-initialize)
 (require 'magit)
@@ -12,6 +13,6 @@
 (defun posframe-hide (&rest _args))
 (provide 'posframe)
 (setq byte-compile-error-on-warn nil)
-(dolist (file '("faltoo-core.el" "faltoo-faces.el" "faltoo-ui.el" "faltoo-compose.el" "faltoo-bridge.el" "faltoo-chat.el" "faltoo-request.el" "faltoo-ask.el" "faltoo-comments.el" "faltoo-review.el" "faltoo-quit.el" "faltoo.el"))
+(dolist (file (append (directory-files "lisp" t "\\.el\\'") '("faltoo.el")))
   (byte-compile-file file))
 (princ "compiled\n")

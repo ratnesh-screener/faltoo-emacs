@@ -3,8 +3,9 @@
 (require 'ert)
 (require 'package)
 (package-initialize)
-(add-to-list 'load-path (file-name-directory (directory-file-name
-                                             (file-name-directory load-file-name))))
+(let ((root (file-name-directory (directory-file-name (file-name-directory load-file-name)))))
+  (add-to-list 'load-path root)
+  (add-to-list 'load-path (expand-file-name "lisp" root)))
 (require 'faltoo)
 
 (defvar magit-before-change-functions)
