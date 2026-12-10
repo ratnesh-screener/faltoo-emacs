@@ -54,13 +54,16 @@ First write a failing, descriptive BDD-style ERT test, then fix. Prefer paramete
 
 | Test | Purpose |
 |---|---|
-| `test/faltoo-behavior-test.el` | Behavior specs |
-| `test/faltoo-performance-test.el` | Rendering and interaction budgets |
-| `test/faltoo-review-git-test.el` | Installed Magit and markdown-mode, real Git index/worktree assertions |
-| `test/faltoo-claude-test.el` | Claude connector on installed packages: stream turns, history, sessions, commands |
+| `test/faltoo-test-helper.el` | Shared setup and fixtures; every spec file requires it |
+| `test/faltoo-<module>-test.el` | Behavior specs for `core`, `chat`, `request` (with queue), `ui`, `ask`, `comments`, `session` (with prompts and connector choice) |
+| `test/faltoo-review-test.el` | Review buffers on synthetic diffs |
+| `test/faltoo-review-git-test.el` | Review on a real Git index/worktree |
+| `test/faltoo-claude-test.el` | Claude connector: stream turns, history, sessions, commands |
 | `test/faltoo-agy-test.el` | Antigravity connector against a stand-in agy |
-| `test/load-smoke.el` | Load with dependency stubs |
+| `test/faltoo-performance-test.el` | Rendering and interaction budgets |
 | `test/byte-compile-smoke.el` | Byte compilation |
+
+All specs run on the installed `posframe`, `magit`, and `markdown-mode`, one Emacs per file. A new spec goes in the file of the module it specifies.
 
 Run the commands in README's Testing section before committing. For review changes, check full-file context, inline deletions, source/comment mapping, stage/unstage, refresh, navigation, and buffer cleanup. `dev/faltoo-visual-test.el` supports opt-in local visual testing; do not change regular init for test scaffolding.
 

@@ -1,35 +1,8 @@
 ;;; faltoo-performance-test.el --- Performance behavior specs for faltoo -*- lexical-binding: t; -*-
 
-(require 'ert)
-(load-file "test/faltoo-magit-fixture.el")
+(require 'faltoo-test-helper
+         (expand-file-name "faltoo-test-helper.el" (file-name-directory load-file-name)))
 (require 'benchmark)
-(add-to-list 'load-path default-directory)
-(add-to-list 'load-path (expand-file-name "lisp"))
-(add-to-list 'load-path (expand-file-name "connectors"))
-
-(define-derived-mode markdown-mode text-mode "Markdown")
-;; The stub knows no tables.
-(defvar markdown-table-line-regexp regexp-unmatchable)
-(provide 'markdown-mode)
-
-
-;; Test doubles for required packages.
-(defun posframe-show (&rest _args) nil)
-(defun posframe-hide-all () nil)
-(defun posframe-hide (&rest _args) nil)
-(provide 'posframe)
-
-(defun magit-stage-files (&rest _args) nil)
-(defun magit-unstage-files (&rest _args) nil)
-(defun magit-status (&rest _args) nil)
-(defun magit-diff-working-tree (&rest _args) nil)
-(defun magit-refresh (&rest _args) nil)
-
-
-(require 'faltoo)
-;; Specs never touch the saved workspace settings.
-(setq faltoo-workspaces-file (make-temp-file "faltoo-workspaces")
-      faltoo-workspace-settings nil)
 
 (defun faltoo-perf--elapsed (body)
   (let ((result (benchmark-run 1 (funcall body))))

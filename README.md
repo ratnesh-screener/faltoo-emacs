@@ -137,15 +137,14 @@ choices (CLI, session, model) are saved in
 ## Testing
 
 ```sh
-emacs -Q --batch -l test/faltoo-behavior-test.el -f ert-run-tests-batch-and-exit
-emacs -Q --batch -l test/faltoo-performance-test.el -f ert-run-tests-batch-and-exit
-emacs -Q --batch -l test/faltoo-review-git-test.el -f ert-run-tests-batch-and-exit
-emacs -Q --batch -l test/faltoo-claude-test.el -f ert-run-tests-batch-and-exit
-emacs -Q --batch -l test/faltoo-agy-test.el -f ert-run-tests-batch-and-exit
-emacs -Q --batch -l test/load-smoke.el
+for f in test/*-test.el; do
+  emacs -Q --batch -l "$f" -f ert-run-tests-batch-and-exit || break
+done
 emacs -Q --batch -l test/byte-compile-smoke.el
 rm -f *.elc lisp/*.elc connectors/*.elc
 ```
+
+Specs are split per module and run on the installed packages.
 
 Behavior is specified in `docs/design-decisions.md`; contributor rules are
 in `AGENTS.md`.

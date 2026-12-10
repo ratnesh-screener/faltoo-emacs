@@ -1,13 +1,7 @@
 ;;; faltoo-agy-test.el --- Antigravity connector specs -*- lexical-binding: t; -*-
 
-(require 'ert)
-(require 'package)
-(package-initialize)
-(let ((root (file-name-directory (directory-file-name (file-name-directory load-file-name)))))
-  (add-to-list 'load-path root)
-  (add-to-list 'load-path (expand-file-name "lisp" root))
-  (add-to-list 'load-path (expand-file-name "connectors" root)))
-(require 'faltoo)
+(require 'faltoo-test-helper
+         (expand-file-name "faltoo-test-helper.el" (file-name-directory load-file-name)))
 
 (defun faltoo-agy-test--update (update)
   `((jsonrpc . "2.0") (method . "session/update") (params . ((sessionId . "s1") (update . ,update)))))

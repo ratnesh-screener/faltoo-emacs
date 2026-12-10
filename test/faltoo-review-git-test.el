@@ -1,16 +1,7 @@
 ;;; faltoo-review-git-test.el --- Real Git/Magit review specs -*- lexical-binding: t; -*-
 
-(require 'ert)
-(require 'package)
-(package-initialize)
-(let ((root (file-name-directory (directory-file-name (file-name-directory load-file-name)))))
-  (add-to-list 'load-path root)
-  (add-to-list 'load-path (expand-file-name "lisp" root))
-  (add-to-list 'load-path (expand-file-name "connectors" root)))
-(require 'faltoo)
-;; Specs never touch the saved workspace settings.
-(setq faltoo-workspaces-file (make-temp-file "faltoo-workspaces")
-      faltoo-workspace-settings nil)
+(require 'faltoo-test-helper
+         (expand-file-name "faltoo-test-helper.el" (file-name-directory load-file-name)))
 
 (defvar magit-before-change-functions)
 (defvar magit-after-apply-functions)
