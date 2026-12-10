@@ -3535,3 +3535,25 @@ old three
             (should (equal (faltoo-workspace) (expand-file-name "generic/" root)))
             (kill-buffer)))
       (delete-directory root t))))
+
+(ert-deftest faltoo-chat-send-resumes-a-paused-queue ()
+  "Scenario: A prompt sent from the transcript after a cancel goes out instead of waiting."
+  (let* ((workspace (file-name-as-directory (file-truename (make-temp-file "faltoo-chat-resume" t))))
+         (faltoo-submitting-workspaces (make-hash-table :test #'equal))
+         (faltoo-queue-paused-workspaces (make-hash-table :test #'equal))
+         sent)
+    (unwind-protect
+        (cl-letf (((symbol-function 'faltoo-connector-send)
+                   (lambda (_connector _workspace text &rest _) (push text sent))))
+          ;; Given a cancelled answer left the queue paused.
+          (faltoo-queue-pause workspace)
+          (with-current-buffer (faltoo-chat-render nil workspace)
+            (insert "next prompt")
+            ;; When sending from the transcript.
+            (faltoo-chat-send))
+          ;; Then the queue resumes and the prompt is sent.
+          (should-not (faltoo-queue-paused-p workspace))
+          (should (equal sent '("next prompt"))))
+      (kill-buffer (faltoo-chat-buffer-name-for workspace))
+      (kill-buffer (faltoo-queue-buffer-name-for workspace))
+      (delete-directory workspace t))))

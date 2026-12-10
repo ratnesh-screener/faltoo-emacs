@@ -36,7 +36,7 @@ Use normal Emacs buffers, local modes, completion, overlays, and process filters
 
 One editable Markdown buffer per workspace stores page-separated entries. Manual prompts and finalized comment batches both use it; there is no parallel text queue model.
 
-Opening it does not pause it. An explicit command pauses consumption; resume starts FIFO consumption when idle. Each consumed entry leaves the queue, enters the transcript, and starts one request. Successful completion starts the next entry; cancellation or failure pauses the queue.
+Opening it does not pause it. An explicit command pauses consumption; resume starts FIFO consumption when idle. Each consumed entry leaves the queue, enters the transcript, and starts one request. Successful completion starts the next entry; cancellation or failure pauses the queue. Sending from the transcript resumes it, so a prompt typed after a cancel goes out instead of waiting unseen.
 
 ## Ask and comments
 

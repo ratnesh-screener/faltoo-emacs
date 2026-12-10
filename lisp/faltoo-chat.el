@@ -9,6 +9,7 @@
 (require 'faltoo-session)
 
 (declare-function faltoo-request-message "faltoo-request")
+(declare-function faltoo-queue-resume "faltoo-queue")
 
 (defvar-local faltoo-chat-prompt-marker nil)
 (defvar-local faltoo-chat-prompt-heading-marker nil)
@@ -333,7 +334,10 @@ ROLE defaults to a user turn; a tool ROLE quotes TEXT after the last answer."
   (let ((text (faltoo-chat--prompt-text)))
     (when (string-empty-p text)
       (user-error "Prompt is empty"))
-    (faltoo-request-message text nil nil t (faltoo-workspace))))
+    (faltoo-request-message text nil nil t (faltoo-workspace))
+    ;; Sending is the go-ahead after a cancel or error paused the queue;
+    ;; otherwise the prompt would wait there unseen.
+    (faltoo-queue-resume)))
 
 (defun faltoo-chat-start-stream (title &optional workspace)
   "Prepare the workspace transcript for a streaming message titled TITLE."

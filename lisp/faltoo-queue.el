@@ -109,11 +109,12 @@ asks for it on every redisplay."
   (force-mode-line-update t))
 
 (defun faltoo-queue-resume ()
-  "Resume the queue attached to the current buffer."
+  "Resume the current workspace's queue."
   (interactive)
-  (remhash faltoo-buffer-workspace faltoo-queue-paused-workspaces)
-  (force-mode-line-update t)
-  (faltoo-request-consume-queue faltoo-buffer-workspace))
+  (let ((workspace (faltoo-workspace)))
+    (remhash workspace faltoo-queue-paused-workspaces)
+    (force-mode-line-update t)
+    (faltoo-request-consume-queue workspace)))
 
 (defun faltoo-queue-open ()
   "Open the current workspace's editable queue."
