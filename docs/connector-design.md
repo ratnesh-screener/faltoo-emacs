@@ -30,7 +30,7 @@ workspace's connector, saved in `~/.emacs.d/faltoo/workspaces.eld`.
 
 ## Connectors
 
-- `claude`: `claude -p` stream-json in Elisp, replacing the Python bridge.
+- `claude`: `claude -p` stream-json, in Elisp.
 - `agy`: ACP client over `agy acp`, written from the spec.
 
 ## Layout

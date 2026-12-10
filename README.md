@@ -4,7 +4,7 @@ Code-first Emacs client for Claude Code. Ask about code in popups, batch review 
 
 ## Setup
 
-Requires Emacs 30.2, `posframe`, `magit`, `markdown-mode`, Git, the system `file` command, Claude Code (`claude`), and Python 3 with only its standard library. This is a personal-use plugin, not a general compatibility layer.
+Requires Emacs 30.2, `posframe`, `magit`, `markdown-mode`, Git, the system `file` command, and Claude Code (`claude`). This is a personal-use plugin, not a general compatibility layer.
 
 ```elisp
 (add-to-list 'load-path "/path/to/faltoo-emacs")
@@ -13,9 +13,9 @@ Requires Emacs 30.2, `posframe`, `magit`, `markdown-mode`, Git, the system `file
 
 Workspaces follow the buffer's Git root, or its folder outside Git. Generic chat uses `faltoo-generic-chat-directory`. Different workspaces can answer independently.
 
-It runs `faltoo-claude-command` (`claude`) headless with `bypassPermissions` through a small Python bridge run by `faltoo-python-command` (`python3`). Each workspace continues its most recent Claude session in that directory; `/reset`, `/resume`, and `/name` share sessions and names with the CLI's `claude -r`. Switching sessions asks first if Claude background tasks are running. The status shows `Claude:answering`.
+It runs `faltoo-claude-command` (`claude`) headless with `bypassPermissions`. Each workspace continues its most recent Claude session in that directory; `/reset`, `/resume`, and `/name` share sessions and names with the CLI's `claude -r`. Switching sessions asks first if Claude background tasks are running. The status shows `Claude:answering`.
 
-Each workspace keeps one daemon holding one `claude` process, so background tasks survive between turns, and Claude's answers to finished tasks stream in as background updates. Cancelling interrupts the turn without killing background tasks. Daemons expire after the idle timeout once no background task is running. `faltoo-reload` reloads Elisp without stopping daemons or restarting Emacs; after changing the Python bridge, `C-c f R` restarts the workspace's daemon.
+Each workspace keeps one `claude` process, so background tasks survive between turns, and Claude's answers to finished tasks stream in as background updates. Cancelling interrupts the turn without killing background tasks. The process stops after `faltoo-claude-idle-seconds` once no background task is running. `faltoo-reload` reloads Elisp without stopping it; `C-c f R` restarts it, e.g. to re-read `CLAUDE.md`.
 
 ## Main bindings
 
@@ -35,7 +35,7 @@ All use the `C-c f` prefix:
 | `g` | Magit status |
 | `]` / `[` | Next/previous change |
 | `S` / `U` | Stage/unstage file |
-| `r` / `R` | Reload plugin / restart workspace daemon |
+| `r` / `R` | Reload plugin / restart workspace Claude |
 
 Ask/comments also work on transcript selections. Snippets contain full lines; review snippets mark additions/deletions with `+`/`-`. Saving an empty comment deletes it. Comments submit in creation order and remain separate between workspaces.
 
@@ -89,7 +89,7 @@ Comment-list keys: `RET` jump, `e` edit, `d` delete, `g` refresh.
 
 ## Session commands
 
-Use `C-c /` for `/reset`, `/resume`, `/name`, `/status`, `/steer`, `/btw`, `/compact`, `/model`, and `/effort`. `/steer`, `/btw`, and `/compact` take their text in a small popup (`C-c C-c` sends, `C-c C-k` cancels). `/model` picks from the models Claude offers and `/effort` from the current model's effort levels, with the current one annotated; both apply to the session at Claude's next step and stick to it across daemon restarts. `/compact` summarizes the conversation to free context; its optional focus says what the summary keeps. Answers warn once at each of `faltoo-claude-context-warnings` (500k and 750k tokens by default); Claude still auto-compacts near its limit (about 967k). `/steer` writes into the running answer (Claude takes it at its next step, shown as an inline `Steer:` line), and `/btw` asks a side question answered in `*Faltoo BTW: repo*` from an unsaved fork of the session; a new `/btw` replaces it. Use `C-c p` to paste a saved prompt for editing: one file per prompt in `faltoo-prompts-directory` (`~/.emacs.d/faltoo/prompts/`), named by its file and independent of the CLI. Typed slash text is sent as ordinary prompt text; Claude runs its own commands and skills from it (e.g. `/code-review`, `/context`), and their output is the answer.
+Use `C-c /` for `/reset`, `/resume`, `/name`, `/status`, `/steer`, `/btw`, `/compact`, `/model`, and `/effort`. `/steer`, `/btw`, and `/compact` take their text in a small popup (`C-c C-c` sends, `C-c C-k` cancels). `/model` picks from the models Claude offers and `/effort` from the current model's effort levels, with the current one annotated; both apply to the session at Claude's next step and stick to it across restarts. `/compact` summarizes the conversation to free context; its optional focus says what the summary keeps. Answers warn once at each of `faltoo-claude-context-warnings` (500k and 750k tokens by default); Claude still auto-compacts near its limit (about 967k). `/steer` writes into the running answer (Claude takes it at its next step, shown as an inline `Steer:` line), and `/btw` asks a side question answered in `*Faltoo BTW: repo*` from an unsaved fork of the session; a new `/btw` replaces it. Use `C-c p` to paste a saved prompt for editing: one file per prompt in `faltoo-prompts-directory` (`~/.emacs.d/faltoo/prompts/`), named by its file and independent of the CLI. Typed slash text is sent as ordinary prompt text; Claude runs its own commands and skills from it (e.g. `/code-review`, `/context`), and their output is the answer.
 
 
 | Key | Tree | Detail |
@@ -112,7 +112,6 @@ emacs -Q --batch -l test/faltoo-behavior-test.el -f ert-run-tests-batch-and-exit
 emacs -Q --batch -l test/faltoo-performance-test.el -f ert-run-tests-batch-and-exit
 emacs -Q --batch -l test/faltoo-review-git-test.el -f ert-run-tests-batch-and-exit
 emacs -Q --batch -l test/faltoo-claude-test.el -f ert-run-tests-batch-and-exit
-python3 test/faltoo-bridge-behavior-test.py
 emacs -Q --batch -l test/load-smoke.el
 emacs -Q --batch -l test/byte-compile-smoke.el
 rm -f *.elc lisp/*.elc

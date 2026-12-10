@@ -32,7 +32,6 @@
     "lisp/faltoo-ask.el"
     "lisp/faltoo-comments.el"
     "lisp/faltoo-review.el"
-    "connectors/faltoo-bridge.el"
     "connectors/faltoo-claude.el"
     "faltoo.el")
   "Files `faltoo-reload' loads, in dependency order, relative to `faltoo-root'.")

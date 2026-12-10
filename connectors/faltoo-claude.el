@@ -1,23 +1,45 @@
 ;;; faltoo-claude.el --- Claude Code connector -*- lexical-binding: t; -*-
 
-;; Claude Code through the Python bridge: one daemon per workspace holding one
-;; `claude' process, so background tasks outlive turns and Claude can start
-;; turns of its own.
+;; Claude Code over `claude -p' stream-json: one long-lived process per
+;; workspace, so background tasks outlive turns and Claude can start turns of
+;; its own. Claude's session files are the history.
 
 (require 'cl-lib)
 (require 'subr-x)
 (require 'faltoo-core)
 (require 'faltoo-connector)
-(require 'faltoo-bridge)
+(require 'json)
 (require 'faltoo-ui)
 (require 'faltoo-chat)
 (require 'faltoo-queue)
 (require 'faltoo-request)
 (require 'faltoo-session)
 
-(defvar faltoo-claude-prompts (make-hash-table :test #'equal)
-  "Per workspace, the prompt sent whose turn has not started.
-A plist of :text, :on-event, :on-done, and :echoed once Claude echoed it.")
+(defcustom faltoo-claude-command "claude"
+  "Claude Code command."
+  :type 'string
+  :group 'faltoo)
+
+(defcustom faltoo-claude-context-warnings '(500000 750000)
+  "Context sizes, in tokens, at which a workspace warns once each.
+A compaction resets them; Claude itself auto-compacts near its limit."
+  :type '(repeat integer)
+  :group 'faltoo)
+
+(defcustom faltoo-claude-idle-seconds 1800
+  "Seconds an idle Claude process with no background tasks stays alive."
+  :type 'integer
+  :group 'faltoo)
+
+;; A fork otherwise takes the question as the next message and resumes unfinished
+;; work, e.g. relaunching a lost sub-agent. In the message, so the cache still hits.
+(defconst faltoo-claude--btw-framing
+  (concat "This is a side question about our conversation, asked while you may be working on "
+          "something else. Answer it from what is already in the conversation, in one reply. "
+          "Don't continue or resume any task, don't use tools, and don't start sub-agents."))
+
+(defvar faltoo-claude-processes (make-hash-table :test #'equal)
+  "Each workspace's live `claude' process.")
 
 ;;; Claude's files
 ;; Claude's session files are the history; Faltoo only remembers which session
@@ -269,15 +291,360 @@ SIDECHAIN selects a sub-agent's records instead of the main conversation's."
              into agents
              finally return (sort agents (lambda (a b) (time-less-p (alist-get 'time b) (alist-get 'time a)))))))
 
+;;; The process
+;; Each process's buffer holds its state as buffer-local variables, and its
+;; output until a line is complete.
+
+(defvar-local faltoo-claude--workspace nil)
+(defvar-local faltoo-claude--sent nil
+  "The prompt sent whose turn has not started: :text, :on-event, :on-done,
+and :echoed once Claude echoed it.")
+(defvar-local faltoo-claude--turn nil
+  "The open turn's (ON-EVENT . ON-DONE), or nil between turns.")
+(defvar-local faltoo-claude--command nil
+  "The slash command sent; Claude does not echo it.")
+(defvar-local faltoo-claude--steer nil
+  "A steer written mid-turn; Claude echoes it where it takes it.")
+(defvar-local faltoo-claude--prompted nil
+  "Non-nil when the next turn answers a prompt, not Claude's own work.")
+(defvar-local faltoo-claude--interrupting nil)
+(defvar-local faltoo-claude--notice nil
+  "Summary of the background task that may start Claude's next own turn.")
+(defvar-local faltoo-claude--last-class nil)
+(defvar-local faltoo-claude--context 0)
+(defvar-local faltoo-claude--warned nil
+  "Context warning levels already shown; a compaction clears them.")
+(defvar-local faltoo-claude--background-tasks 0)
+(defvar-local faltoo-claude--controls nil
+  "Pending control requests: request id to the function taking the response.")
+(defvar-local faltoo-claude--idle-timer nil)
+(defvar-local faltoo-claude--stopping nil
+  "Non-nil when Faltoo stopped the process, so its exit is no failure.")
+(defvar-local faltoo-claude--stderr nil)
+
+(defun faltoo-claude--start (workspace args &optional sent)
+  "Start `claude' with ARGS for WORKSPACE and return the process.
+SENT, when given, is a prompt already shown whose turn streams to its callbacks."
+  (let* ((default-directory workspace)
+         (buffer (generate-new-buffer (format " *faltoo-claude: %s*" workspace)))
+         (stderr (make-pipe-process :name "faltoo-claude-stderr" :noquery t :sentinel #'ignore
+                                    :buffer (generate-new-buffer " *faltoo-claude-stderr*")))
+         (process (make-process
+                   :name "faltoo-claude"
+                   :buffer buffer
+                   :command (cons (or (executable-find faltoo-claude-command)
+                                      (user-error "Claude Code not found in PATH: %s" faltoo-claude-command))
+                                  args)
+                   :coding 'utf-8-unix
+                   :connection-type 'pipe
+                   :noquery t
+                   :stderr stderr
+                   :filter #'faltoo-claude--filter
+                   :sentinel #'faltoo-claude--sentinel)))
+    (with-current-buffer buffer
+      (setq faltoo-claude--workspace workspace
+            faltoo-claude--sent sent
+            faltoo-claude--prompted (and sent t)
+            faltoo-claude--notice faltoo-claude--background-notice
+            faltoo-claude--controls (make-hash-table :test #'equal)
+            faltoo-claude--stderr (process-buffer stderr)))
+    process))
+
+(defun faltoo-claude--process (workspace)
+  "Return WORKSPACE's live `claude' process, starting one on its session."
+  (let ((process (gethash workspace faltoo-claude-processes)))
+    (if (process-live-p process)
+        process
+      (let* ((session-id (faltoo-claude--session-id workspace))
+             (settings (faltoo-claude--session-settings session-id)))
+        (puthash workspace
+                 (faltoo-claude--start
+                  workspace
+                  (append (list "-p" "--input-format" "stream-json" "--output-format" "stream-json"
+                                "--verbose" "--include-partial-messages" "--replay-user-messages"
+                                "--permission-mode" "bypassPermissions"
+                                (if (file-exists-p (faltoo-claude--session-file workspace session-id))
+                                    "--resume" "--session-id")
+                                session-id)
+                          ;; Claude restores a resumed session's model but not its effort.
+                          (mapcan (lambda (key) (when-let* ((value (gethash key settings)))
+                                                  (list (concat "--" key) value)))
+                                  '("model" "effort"))))
+                 faltoo-claude-processes)))))
+
+(defun faltoo-claude--write (process message)
+  (process-send-string process (concat (json-serialize message) "\n")))
+
+(defun faltoo-claude--filter (process chunk)
+  "Handle each complete JSON line of PROCESS's output.
+Tool results arrive as single lines of megabytes, so only new text is scanned."
+  (with-current-buffer (process-buffer process)
+    (goto-char (point-max))
+    (let ((scan (point)))
+      (insert chunk)
+      (goto-char scan)
+      (while (search-forward "\n" nil t)
+        (let ((line (buffer-substring-no-properties (point-min) (1- (point)))))
+          (delete-region (point-min) (point))
+          (unless (string-blank-p line)
+            (faltoo-claude--handle (json-parse-string line :object-type 'alist :array-type 'list
+                                                      :null-object nil :false-object nil))))))
+    (faltoo-claude--schedule-idle-stop process)))
+
+(defun faltoo-claude--schedule-idle-stop (process)
+  "Stop idle PROCESS after `faltoo-claude-idle-seconds' unless work remains."
+  (when faltoo-claude--idle-timer (cancel-timer faltoo-claude--idle-timer))
+  (setq faltoo-claude--idle-timer
+        (and (eq process (gethash faltoo-claude--workspace faltoo-claude-processes))
+             (not faltoo-claude--turn) (not faltoo-claude--sent) (zerop faltoo-claude--background-tasks)
+             (run-at-time faltoo-claude-idle-seconds nil #'faltoo-claude--quit process))))
+
+(defun faltoo-claude--quit (process)
+  "Stop PROCESS without treating its exit as a failure."
+  (when (process-live-p process)
+    (with-current-buffer (process-buffer process)
+      (setq faltoo-claude--stopping t))
+    (delete-process process)))
+
+(defun faltoo-claude--sentinel (process _event)
+  (unless (process-live-p process)
+    (let ((buffer (process-buffer process)))
+      (with-current-buffer buffer
+        (when faltoo-claude--idle-timer (cancel-timer faltoo-claude--idle-timer))
+        (when (eq process (gethash faltoo-claude--workspace faltoo-claude-processes))
+          (remhash faltoo-claude--workspace faltoo-claude-processes))
+        (unless faltoo-claude--stopping
+          (let ((error (string-trim (with-current-buffer faltoo-claude--stderr (buffer-string)))))
+            (when (string-empty-p error)
+              (setq error (format "Claude exited with code %d" (process-exit-status process))))
+            (faltoo-claude--fail error)))
+        (kill-buffer faltoo-claude--stderr))
+      (kill-buffer buffer))))
+
+(defun faltoo-claude--fail (error)
+  "Fail the open turn and the unanswered prompt with ERROR.
+The prompt returns to the queue, paused, as the failed answer pauses it."
+  (when faltoo-claude--turn
+    (faltoo-claude--emit "error" error)
+    (faltoo-claude--complete nil))
+  (when-let* ((sent faltoo-claude--sent))
+    (setq faltoo-claude--sent nil)
+    (funcall (plist-get sent :on-event) `((classes . "error") (text . ,error)))
+    (funcall (plist-get sent :on-done) nil)
+    ;; A /btw question has no queue to return to.
+    (unless (plist-get sent :echoed)
+      (faltoo-queue-add (plist-get sent :text) faltoo-claude--workspace))))
+
+;;; Claude's stream
+;; Every turn ends at Claude's result. Emacs sends one prompt at a time and
+;; shows it when Claude echoes it. A turn without a prompt echo was started by
+;; Claude, e.g. after a background task finished, and follows its notification.
+
+(defun faltoo-claude--emit (classes text)
+  (setq faltoo-claude--last-class classes)
+  (funcall (car faltoo-claude--turn) `((classes . ,classes) (text . ,text))))
+
+(defun faltoo-claude--complete (ok)
+  (let ((on-done (cdr faltoo-claude--turn)))
+    (setq faltoo-claude--turn nil
+          faltoo-claude--interrupting nil
+          faltoo-claude--command nil)
+    (funcall on-done ok)))
+
+(defun faltoo-claude--echo (text)
+  "Note Claude's echo of prompt TEXT: the one sent, or a prompt from elsewhere."
+  (if faltoo-claude--sent
+      (setq faltoo-claude--sent (plist-put faltoo-claude--sent :echoed t))
+    (faltoo-chat-append-message text faltoo-claude--workspace)))
+
+(defun faltoo-claude--open-turn ()
+  (let ((workspace faltoo-claude--workspace)
+        (sent faltoo-claude--sent))
+    (cond
+     ;; Stands in for the echo Claude does not send for slash commands.
+     (faltoo-claude--command (faltoo-claude--echo faltoo-claude--command))
+     ((and (not faltoo-claude--prompted)
+           ;; A sent prompt's section is already open; a heading would split it.
+           (not (faltoo-workspace-submitting-p workspace)))
+      (faltoo-chat-append-message (faltoo-claude--background-text faltoo-claude--notice) workspace)))
+    (setq sent faltoo-claude--sent
+          faltoo-claude--prompted nil
+          faltoo-claude--notice faltoo-claude--background-notice
+          faltoo-claude--last-class nil
+          faltoo-claude--turn
+          (cond
+           ((plist-get sent :echoed)
+            (setq faltoo-claude--sent nil)
+            (cons (plist-get sent :on-event) (plist-get sent :on-done)))
+           ;; Claude's own turn raced the sent prompt: stream into its open section.
+           (sent (cons (plist-get sent :on-event) #'ignore))
+           (t (faltoo-request-turn workspace))))))
+
+(defun faltoo-claude--replay (text)
+  "Handle Claude's replay of user record TEXT."
+  (let ((output (faltoo-claude--local-output text)))
+    (cond
+     ;; Not a prompt, e.g. a model switch's output.
+     (output (faltoo-request-status faltoo-claude--workspace output))
+     ;; Claude folded a finished task into the running turn.
+     ((string-prefix-p "<task-notification>" text)
+      (setq faltoo-claude--notice (faltoo-claude--notice text))
+      (when faltoo-claude--turn (faltoo-claude--emit "status" faltoo-claude--notice)))
+     ;; Claude took the steer mid-turn: a line in the running answer.
+     ((and faltoo-claude--turn (equal text faltoo-claude--steer))
+      (setq faltoo-claude--steer nil)
+      (faltoo-claude--emit "status" (concat "Steer: " text)))
+     (t
+      ;; Claude finished before taking the steer; it is the next prompt.
+      (when (equal text faltoo-claude--steer) (setq faltoo-claude--steer nil))
+      ;; Claude took the prompt mid-turn; the prompt starts the next turn.
+      (when faltoo-claude--turn (faltoo-claude--complete t))
+      (setq faltoo-claude--prompted t)
+      (faltoo-claude--echo text)))))
+
+(defun faltoo-claude--rate-limit-text (info)
+  (when-let* ((windows (alist-get 'unifiedWindows info)))
+    (concat "Remaining limit: "
+            (mapconcat (lambda (window)
+                         (format "%s = %d%%" (pcase (car window) ('five_hour "5h") ('seven_day "7d")
+                                                    (name (symbol-name name)))
+                                 (round (- 100 (* 100 (alist-get 'utilization (cdr window)))))))
+                       windows ", "))))
+
+(defun faltoo-claude--handle (message)
+  "Handle one MESSAGE of Claude's stream, in its process buffer."
+  (let ((type (alist-get 'type message))
+        (subtype (alist-get 'subtype message)))
+    (cond
+     ((equal type "control_response")
+      (let ((response (alist-get 'response message)))
+        (when-let* ((id (alist-get 'request_id response))
+                    (on-response (gethash id faltoo-claude--controls)))
+          (remhash id faltoo-claude--controls)
+          (funcall on-response response))))
+     ((equal subtype "background_tasks_changed")
+      (setq faltoo-claude--background-tasks (length (alist-get 'tasks message))))
+     ((equal subtype "task_notification")
+      (setq faltoo-claude--notice (or (alist-get 'summary message) faltoo-claude--background-notice)))
+     ((equal subtype "compact_boundary")
+      (let ((meta (alist-get 'compact_metadata message)))
+        (unless faltoo-claude--turn (faltoo-claude--open-turn))
+        (faltoo-claude--emit "status" (faltoo-claude--compaction-text
+                                       (alist-get 'trigger meta) (alist-get 'pre_tokens meta)
+                                       (alist-get 'post_tokens meta)))
+        (setq faltoo-claude--warned nil
+              faltoo-claude--context (alist-get 'post_tokens meta))))
+     ((and (equal type "user") (alist-get 'isReplay message))
+      ;; A command's own echoes, e.g. /compact's "Compacted" or a skill's expansion, are not prompts.
+      (unless faltoo-claude--command
+        (faltoo-claude--replay (string-trim (faltoo-claude--content-text
+                                             (alist-get 'content (alist-get 'message message)))))))
+     ;; Sub-agents' own messages and bookkeeping records stay out of the answer.
+     ((or (alist-get 'parent_tool_use_id message)
+          (not (member type '("stream_event" "assistant" "rate_limit_event" "result")))))
+     ;; A failed /compact ends with a result and nothing else.
+     ((and (not faltoo-claude--turn)
+           (not (or (member type '("stream_event" "assistant"))
+                    (and (equal type "result") faltoo-claude--command)))))
+     (t
+      (unless faltoo-claude--turn (faltoo-claude--open-turn))
+      (pcase type
+        ("stream_event"
+         (let ((event (alist-get 'event message)))
+           (pcase (alist-get 'type event)
+             ("content_block_start"
+              (when (and (equal (alist-get 'type (alist-get 'content_block event)) "text")
+                         (equal faltoo-claude--last-class "answer"))
+                (faltoo-claude--emit "answer" "\n\n")))
+             ("content_block_delta"
+              (let ((delta (alist-get 'delta event)))
+                (when (equal (alist-get 'type delta) "text_delta")
+                  (faltoo-claude--emit "answer" (alist-get 'text delta))))))))
+        ("assistant"
+         (let ((reply (alist-get 'message message)))
+           (when-let* ((usage (alist-get 'usage reply)))
+             (setq faltoo-claude--context
+                   (apply #'+ (mapcar (lambda (key) (or (alist-get key usage) 0))
+                                      '(input_tokens cache_creation_input_tokens
+                                                     cache_read_input_tokens output_tokens)))))
+           (dolist (block (alist-get 'content reply))
+             (pcase (alist-get 'type block)
+               ("tool_use" (faltoo-claude--emit "tool" (faltoo-claude--tool-summary block faltoo-claude--workspace)))
+               ;; Commands Claude runs itself answer with a finished, unstreamed message;
+               ;; API errors are synthetic too, and their error result shows them.
+               ("text" (when (and (equal (alist-get 'model reply) "<synthetic>") (not (alist-get 'error message)))
+                         (faltoo-claude--emit "answer" (alist-get 'text block))))))))
+        ("rate_limit_event"
+         (when-let* ((text (faltoo-claude--rate-limit-text (alist-get 'rate_limit_info message))))
+           (faltoo-claude--emit "rate-limit" text)))
+        ("result"
+         (let ((crossed (seq-filter (lambda (level) (and (>= faltoo-claude--context level)
+                                                         (not (memq level faltoo-claude--warned))))
+                                    faltoo-claude-context-warnings)))
+           (when crossed
+             (setq faltoo-claude--warned (append crossed faltoo-claude--warned))
+             (faltoo-claude--emit "status" (format "Context is %dk tokens; consider /compact"
+                                                   (round faltoo-claude--context 1000)))))
+         (let ((ok (not (alist-get 'is_error message))))
+           (cond
+            (ok)
+            (faltoo-claude--interrupting (faltoo-claude--emit "status" "Cancelled."))
+            (t (faltoo-claude--emit "error" (or (alist-get 'result message)
+                                                (string-join (alist-get 'errors message) "\n")
+                                                subtype))))
+           (faltoo-claude--complete ok))))))))
+
+(defun faltoo-claude--control (workspace request)
+  "Send control REQUEST to WORKSPACE's Claude and return its response.
+Claude answers within a second, even mid-turn."
+  (let ((process (faltoo-claude--process workspace))
+        (id (faltoo-claude--uuid))
+        response)
+    (with-current-buffer (process-buffer process)
+      (puthash id (lambda (reply) (setq response reply)) faltoo-claude--controls))
+    (faltoo-claude--write process `((type . "control_request") (request_id . ,id) (request . ,request)))
+    (with-timeout (30 (user-error "Claude did not answer"))
+      (while (not response) (accept-process-output process 0.05)))
+    response))
+
+(defun faltoo-claude-stop (workspace)
+  "Stop WORKSPACE's Claude, asking first when it has background tasks."
+  (when-let* ((process (gethash workspace faltoo-claude-processes)))
+    (when (and (> (buffer-local-value 'faltoo-claude--background-tasks (process-buffer process)) 0)
+               (not (yes-or-no-p (format "Stopping kills %d Claude background tasks. Continue? "
+                                         (buffer-local-value 'faltoo-claude--background-tasks
+                                                             (process-buffer process))))))
+      (user-error "Kept Claude running"))
+    (faltoo-claude--quit process)))
+
+(defun faltoo-restart-daemon ()
+  "Stop this workspace's Claude, e.g. to re-read CLAUDE.md; the next prompt starts it again."
+  (interactive)
+  (let ((workspace (faltoo-active-workspace)))
+    (unless (gethash workspace faltoo-claude-processes)
+      (user-error "No Claude running for this workspace"))
+    (faltoo-claude-stop workspace)
+    (message "Claude stopped; the next prompt starts it again")))
+
 ;;; The interface
 
 (cl-defmethod faltoo-connector-send ((_ (eql claude)) workspace text on-event on-done)
-  ;; Claude echoes the prompt when its turn starts; the turn streams to these.
-  (puthash workspace (list :text text :on-event on-event :on-done on-done) faltoo-claude-prompts)
-  (faltoo-bridge-claude-send workspace text))
+  (let ((process (faltoo-claude--process workspace)))
+    (with-current-buffer (process-buffer process)
+      (setq faltoo-claude--sent (list :text text :on-event on-event :on-done on-done)
+            ;; Claude does not echo slash commands it runs, so remember the text to echo it.
+            faltoo-claude--command (and (string-prefix-p "/" text) text))
+      (faltoo-claude--schedule-idle-stop process))
+    (faltoo-claude--write process `((type . "user") (message . ((role . "user") (content . ,text)))))
+    (funcall on-event '((classes . "status") (text . "Submitted message. Waiting for assistant...")))))
 
 (cl-defmethod faltoo-connector-cancel ((_ (eql claude)) workspace)
-  (faltoo-bridge-cancel-stream (gethash workspace faltoo-bridge-daemons)))
+  ;; An interrupt, since killing Claude would also kill its background tasks.
+  (when-let* ((process (gethash workspace faltoo-claude-processes)))
+    (with-current-buffer (process-buffer process)
+      (setq faltoo-claude--interrupting t))
+    (faltoo-claude--write process `((type . "control_request") (request_id . ,(faltoo-claude--uuid))
+                                    (request . ((subtype . "interrupt")))))))
 
 (cl-defmethod faltoo-connector-history ((_ (eql claude)) workspace turns)
   (faltoo-claude--last-turns
@@ -297,60 +664,11 @@ SIDECHAIN selects a sub-agent's records instead of the main conversation's."
     ("/effort" . faltoo-claude-effort)
     ("/agents" . faltoo-claude-agents)))
 
-;;; Claude's turns
-
-(defun faltoo-claude--event (workspace process event)
-  "Handle daemon PROCESS's turn EVENT for WORKSPACE.
-Claude echoes the sent prompt, already shown, at its turn's start; a turn
-without a prompt echo was started by Claude and follows its notification."
-  (let ((sent (gethash workspace faltoo-claude-prompts)))
-    (pcase (alist-get 'type event)
-      ("submitted"
-       (funcall (plist-get sent :on-event)
-                '((classes . "status") (text . "Submitted message. Waiting for assistant..."))))
-      ("prompt"
-       (if sent
-           (puthash workspace (plist-put sent :echoed t) faltoo-claude-prompts)
-         (faltoo-chat-append-message (alist-get 'text event) workspace)))
-      ("status" (faltoo-request-status workspace (alist-get 'text event)))
-      ("notification"
-       ;; A sent prompt's section is already open; its heading would split it.
-       (unless (faltoo-workspace-submitting-p workspace)
-         (faltoo-chat-append-message (alist-get 'text event) workspace)))
-      ("turn"
-       (let ((id (alist-get 'id event)))
-         (cond
-          ((plist-get sent :echoed)
-           (remhash workspace faltoo-claude-prompts)
-           (faltoo-bridge-attach process id (plist-get sent :on-event) (plist-get sent :on-done)))
-          (sent
-           ;; Claude's own turn raced the sent prompt: stream into its open section.
-           (faltoo-bridge-attach process id (plist-get sent :on-event) #'ignore))
-          (t
-           (let ((callbacks (faltoo-request-turn workspace)))
-             (faltoo-bridge-attach process id (car callbacks) (cdr callbacks))))))))))
-
-(remove-hook 'faltoo-bridge-claude-hook #'faltoo-claude--event)
-(add-hook 'faltoo-bridge-claude-hook #'faltoo-claude--event)
-
-(defun faltoo-claude--exit (workspace error)
-  "Fail WORKSPACE's unanswered prompt after daemon ERROR, and requeue it paused."
-  (when-let* ((sent (gethash workspace faltoo-claude-prompts)))
-    (remhash workspace faltoo-claude-prompts)
-    (funcall (plist-get sent :on-event)
-             `((classes . "error") (text . ,(if (string-empty-p error) "Claude stopped" error))))
-    ;; Failing the answer pauses the queue before the prompt returns to it.
-    (funcall (plist-get sent :on-done) nil)
-    (faltoo-queue-add (plist-get sent :text) workspace)))
-
-(remove-hook 'faltoo-bridge-daemon-exit-hook #'faltoo-claude--exit)
-(add-hook 'faltoo-bridge-daemon-exit-hook #'faltoo-claude--exit)
-
 ;;; Commands
 
 (defun faltoo-claude--switch-session (workspace session-id)
   "Make SESSION-ID WORKSPACE's session; the next prompt starts Claude on it."
-  (faltoo-bridge-stop-daemon workspace)
+  (faltoo-claude-stop workspace)
   (faltoo-claude--set-session-id workspace session-id)
   (faltoo-chat-refresh workspace))
 
@@ -387,7 +705,11 @@ without a prompt echo was started by Claude and follows its notification."
      (lambda (text)
        (if (faltoo-workspace-submitting-p workspace)
            (progn
-             (faltoo-bridge-claude-send workspace text "steer")
+             ;; Written now, not queued: Claude takes it at its next step.
+             (let ((process (faltoo-claude--process workspace)))
+               (with-current-buffer (process-buffer process)
+                 (setq faltoo-claude--steer text))
+               (faltoo-claude--write process `((type . "user") (message . ((role . "user") (content . ,text))))))
              (message "Steer sent; Claude takes it at its next step"))
          ;; The answer finished while typing; Claude would take it as the next prompt too.
          (faltoo-request-message text nil nil nil workspace))))))
@@ -406,7 +728,21 @@ without a prompt echo was started by Claude and follows its notification."
 
 (defun faltoo-claude--models (workspace)
   "Return Claude's models for WORKSPACE with the current model and effort."
-  (faltoo-bridge-claude-request workspace "models"))
+  (let ((applied (alist-get 'applied (alist-get 'response (faltoo-claude--control workspace '((subtype . "get_settings")))))))
+    ;; Disabled models need a newer Claude Code.
+    `((models . ,(seq-remove (lambda (model) (alist-get 'disabled model))
+                             (alist-get 'models (alist-get 'response (faltoo-claude--control
+                                                                      workspace '((subtype . "list_models")))))))
+      (model . ,(alist-get 'model applied))
+      (effort . ,(alist-get 'effort applied)))))
+
+(defun faltoo-claude--apply (workspace key value request)
+  "Apply control REQUEST, then remember KEY as VALUE for the session.
+Claude switches only the running process; restarts pass the choice as flags."
+  (let ((response (faltoo-claude--control workspace request)))
+    (unless (equal (alist-get 'subtype response) "success")
+      (user-error "Claude: %s" (alist-get 'error response)))
+    (faltoo-claude--set-session-setting (faltoo-claude--session-id workspace) key value)))
 
 (defun faltoo-claude-model ()
   "Switch the Claude model for this session; the current one is annotated."
@@ -421,7 +757,8 @@ without a prompt echo was started by Claude and follows its notification."
                            (if (equal (alist-get 'resolvedModel model) (alist-get 'model reply))
                                "current · " "")
                            (alist-get 'description model))))))
-    (faltoo-bridge-claude-request workspace "set-model" `((value . ,(alist-get 'value model))))
+    (faltoo-claude--apply workspace "model" (alist-get 'value model)
+                          `((subtype . "set_model") (model . ,(alist-get 'value model))))
     (message "Claude model: %s" (alist-get 'displayName model))))
 
 (defun faltoo-claude-effort ()
@@ -437,7 +774,8 @@ without a prompt echo was started by Claude and follows its notification."
          (choice (faltoo-session-pick
                   "Effort: " levels #'identity
                   (lambda (level) (and (equal level (alist-get 'effort reply)) "  current")))))
-    (faltoo-bridge-claude-request workspace "set-effort" `((value . ,choice)))
+    (faltoo-claude--apply workspace "effort" choice
+                          `((subtype . "apply_flag_settings") (settings . ((effortLevel . ,choice)))))
     (message "Claude effort: %s" choice)))
 
 (defvar-local faltoo-btw-question nil
@@ -471,23 +809,27 @@ The answer streams into a reusable buffer shown without taking focus."
         (erase-buffer)
         (insert "# Side question\n\n" question "\n\n---\n# Answer\n\n"))
       (faltoo-popup-start-stream buf))
-    (faltoo-bridge-btw
-     workspace question
-     (lambda (event)
-       (when (and (buffer-live-p buf)
-                  (eq token (buffer-local-value 'faltoo-btw-question buf)))
-         (let ((text (or (alist-get 'text event) "")))
-           (pcase (or (alist-get 'classes event) (alist-get 'type event))
-             ("answer" (faltoo-popup-append-stream buf text))
-             ((or "tool" "status")
-              (faltoo-popup-append-stream-block buf text 'faltoo-chat-tool-face))
-             ("error"
-              (faltoo-popup-append-stream-block buf (format "Error: %s" (string-trim text))
-                                                'faltoo-chat-error-face))))))
-     (lambda (ok)
-       (when (and (buffer-live-p buf)
-                  (eq token (buffer-local-value 'faltoo-btw-question buf)))
-         (message (if ok "Side question answered" "Side question failed")))))
+    ;; The fork re-reads the session from Claude's prompt cache, so it stays cheap,
+    ;; and is never saved. The question is its prompt, already shown.
+    (faltoo-claude--start
+     workspace
+     (list "-p" "--resume" (faltoo-claude--session-id workspace) "--fork-session" "--no-session-persistence"
+           "--output-format" "stream-json" "--verbose" "--include-partial-messages"
+           "--permission-mode" "bypassPermissions" (concat faltoo-claude--btw-framing "\n\n" question))
+     (list :echoed t
+           :on-event
+           (lambda (event)
+             (when (and (buffer-live-p buf) (eq token (buffer-local-value 'faltoo-btw-question buf)))
+               (let ((text (alist-get 'text event)))
+                 (pcase (alist-get 'classes event)
+                   ("answer" (faltoo-popup-append-stream buf text))
+                   ((or "tool" "status") (faltoo-popup-append-stream-block buf text 'faltoo-chat-tool-face))
+                   ("error" (faltoo-popup-append-stream-block buf (format "Error: %s" (string-trim text))
+                                                              'faltoo-chat-error-face))))))
+           :on-done
+           (lambda (ok)
+             (when (and (buffer-live-p buf) (eq token (buffer-local-value 'faltoo-btw-question buf)))
+               (message (if ok "Side question answered" "Side question failed"))))))
     (display-buffer buf)))
 
 (defun faltoo-claude-status ()

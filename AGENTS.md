@@ -19,14 +19,12 @@
 | `faltoo.el` | Entrypoint, command map, reload |
 | `faltoo-core.el` | Workspace state, source context, status, source reload, quit guard |
 | `faltoo-connector.el` | The four functions the core uses to talk to a CLI: send, cancel, history, commands |
-| `python/claude_bridge.py` | Bridge CLI over `claude -p` stream-json: turn translation, history, sessions |
 | `faltoo-request.el` | Shared request and stream routing |
 | `faltoo-chat.el` | Workspace transcripts, history rendering, sub-agent views |
 | `faltoo-queue.el` | Editable workspace FIFO and consumption |
 | `faltoo-ui.el` | Faces, posframe lifecycle, shared Markdown setup, popup building blocks, input popup, streaming |
 | `faltoo-session.el` | `C-c /` menu of the connector's commands, and the shared picker |
-| `connectors/faltoo-claude.el` | Claude connector: turns, Claude-started turns, commands, sub-agents |
-| `connectors/faltoo-bridge.el` | Python bridge processes for the Claude connector |
+| `connectors/faltoo-claude.el` | Claude connector over `claude -p` stream-json: process, turns, history, sessions, commands, sub-agents |
 | `faltoo-prompts.el` | Saved prompts, file references, image paste |
 | `faltoo-ask.el` | Ask and last-response popups |
 | `faltoo-comments.el` | Pending comments, overlays, navigation, batch prompts |
@@ -45,7 +43,7 @@ Shared UI belongs in UI; shared stream behavior belongs in request. Do not dupli
 - Git actions rebuild review state from the index/worktree. Never toggle staged flags or apply stored zero-context patches. Magit hunks use three context lines.
 - Review refresh is explicit or follows Git actions, not assistant completion. Completion reloads only unmodified source buffers in that workspace.
 - Queue text is its storage. Consumption appends user turns; finalizing comments clears their objects/overlays. Opening the queue does not pause it.
-- Reload must not stop running bridge daemons.
+- Reload must not stop running CLI processes.
 - Let Markdown mode fontify normally. Do not force synchronous fontification or move the reader while appending streams.
 - Never auto-stage assistant edits.
 
@@ -58,8 +56,7 @@ First write a failing, descriptive BDD-style ERT test, then fix. Prefer paramete
 | `test/faltoo-behavior-test.el` | Behavior specs |
 | `test/faltoo-performance-test.el` | Rendering and interaction budgets |
 | `test/faltoo-review-git-test.el` | Installed Magit and markdown-mode, real Git index/worktree assertions |
-| `test/faltoo-claude-test.el` | Claude connector on installed packages: Claude's files, history, sessions |
-| `test/faltoo-bridge-behavior-test.py` | Python bridge behavior |
+| `test/faltoo-claude-test.el` | Claude connector on installed packages: stream turns, history, sessions, commands |
 | `test/load-smoke.el` | Load with dependency stubs |
 | `test/byte-compile-smoke.el` | Byte compilation |
 

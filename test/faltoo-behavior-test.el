@@ -107,15 +107,11 @@
 ;;; Workspace specs
 
 (defun faltoo-test--stream-stub (fn)
-  "Stand in for the Claude daemon: run each sent prompt's turn through FN.
-FN gets ARGS, PAYLOAD, ON-EVENT and ON-DONE, like a bridge stream, and may
-finish the turn at once or keep its callbacks for later."
-  (lambda (workspace text &optional _command)
-    (let ((sent (gethash workspace faltoo-claude-prompts)))
-      ;; The turn started, as Claude's echo would have said.
-      (remhash workspace faltoo-claude-prompts)
-      (funcall fn '("append-message") `((workspace . ,workspace) (text . ,text))
-               (plist-get sent :on-event) (plist-get sent :on-done)))))
+  "Stand in for a connector's send: hand each prompt's answer to FN.
+FN gets ARGS, PAYLOAD, ON-EVENT and ON-DONE, and may finish the answer at
+once or keep its callbacks for later."
+  (lambda (_connector workspace text on-event on-done)
+    (funcall fn '("append-message") `((workspace . ,workspace) (text . ,text)) on-event on-done)))
 
 (ert-deftest faltoo-workspace-follows-current-buffer-git-root ()
   "Scenario: Opening files from different repos switches the active Faltoo workspace."
@@ -306,7 +302,7 @@ finish the turn at once or keep its callbacks for later."
 
        ;; When sending a message from that buffer.
        (with-current-buffer buf-b
-         (cl-letf (((symbol-function 'faltoo-bridge-claude-send)
+         (cl-letf (((symbol-function 'faltoo-connector-send)
                     (faltoo-test--stream-stub (lambda (_args payload _on-event on-done)
                       (setq captured-payload payload)
                       (funcall on-done t)))))
@@ -326,7 +322,7 @@ finish the turn at once or keep its callbacks for later."
        ;; Given request timing is deterministic.
        (cl-letf (((symbol-function 'float-time)
                   (lambda () (or (pop times) 30.0)))
-                 ((symbol-function 'faltoo-bridge-claude-send)
+                 ((symbol-function 'faltoo-connector-send)
                   (faltoo-test--stream-stub (lambda (_args _payload on-event on-done)
                     (funcall on-event '((classes . "answer") (text . "timed answer")))
                     (funcall on-done t))))
@@ -350,7 +346,7 @@ finish the turn at once or keep its callbacks for later."
        ;; Given the bridge emits the remaining limit during streaming.
        (cl-letf (((symbol-function 'float-time)
                   (lambda () (or (pop times) 30.0)))
-                 ((symbol-function 'faltoo-bridge-claude-send)
+                 ((symbol-function 'faltoo-connector-send)
                   (faltoo-test--stream-stub (lambda (_args _payload on-event on-done)
                     (funcall on-event '((classes . "rate-limit") (text . "Remaining limit: 5h = 98%")))
                     (funcall on-event '((classes . "answer") (text . "limited answer")))
@@ -386,150 +382,6 @@ finish the turn at once or keep its callbacks for later."
        (should (equal captured-workspace (file-name-as-directory (file-truename root-b))))))))
 
 ;;; Bridge specs
-
-(ert-deftest faltoo-bridge-daemon-complete-finishes-current-request ()
-  "Scenario: Daemon complete events finish the matching Emacs request."
-  (let ((process (start-process "faltoo-test-daemon" nil "cat"))
-        events done)
-    (unwind-protect
-        (progn
-          ;; Given a daemon process has one active request.
-          (process-put process 'faltoo-requests (make-hash-table :test #'equal))
-          (puthash "req-1"
-                   (cons (lambda (event) (push event events))
-                         (lambda (ok) (setq done ok)))
-                   (process-get process 'faltoo-requests))
-
-          ;; When the daemon emits a stream event and then completes.
-          (cl-letf (((symbol-function 'faltoo-bridge--schedule-daemon-idle-stop) #'ignore))
-            (faltoo-bridge--daemon-handle-line
-             "/repo/" process
-             "{\"id\":\"req-1\",\"classes\":\"answer\",\"text\":\"hello\"}")
-            (faltoo-bridge--daemon-handle-line
-             "/repo/" process
-             "{\"id\":\"req-1\",\"type\":\"complete\",\"ok\":true}"))
-
-          ;; Then the event is routed and the request callback is cleared.
-          (should (equal (alist-get 'text (car events)) "hello"))
-          (should (eq done t))
-          (should (= (hash-table-count (process-get process 'faltoo-requests)) 0)))
-      (when (process-live-p process)
-        (delete-process process)))))
-
-(ert-deftest faltoo-restart-daemon-stops-the-current-workspace-daemon ()
-  "Scenario: C-c f R restarts this workspace's daemon so new bridge code takes effect."
-  (should (eq (keymap-lookup faltoo-command-map "R") #'faltoo-restart-daemon))
-  (let ((faltoo-bridge-daemons (make-hash-table :test #'equal))
-        (process (start-process "faltoo-test-daemon" nil "cat"))
-        (other (start-process "faltoo-test-daemon" nil "cat")))
-    (unwind-protect
-        (cl-letf (((symbol-function 'faltoo-active-workspace) (lambda () "/repo-a/")))
-          ;; Given two workspaces have daemons.
-          (puthash "/repo-a/" process faltoo-bridge-daemons)
-          (puthash "/repo-b/" other faltoo-bridge-daemons)
-
-          ;; When restarting from the first.
-          (faltoo-restart-daemon)
-
-          ;; Then only its daemon stops; the next prompt starts a fresh one.
-          (should-not (process-live-p process))
-          (should-not (gethash "/repo-a/" faltoo-bridge-daemons))
-          (should (process-live-p other))
-
-          ;; When nothing is running, it says so.
-          (should-error (faltoo-restart-daemon) :type 'user-error))
-      (dolist (proc (list process other))
-        (when (process-live-p proc) (delete-process proc))))))
-
-(ert-deftest faltoo-bridge-claude-daemon-interrupts-instead-of-dying ()
-  "Scenario: Cancelling a Claude turn keeps its daemon and background tasks alive."
-  (let ((process (start-process "faltoo-test-daemon" nil "cat"))
-        sent)
-    (unwind-protect
-        (progn
-          ;; Given a Claude daemon is running a request.
-          (process-put process 'faltoo-requests (make-hash-table :test #'equal))
-          (cl-letf (((symbol-function 'process-send-string)
-                     (lambda (_process string) (setq sent string))))
-
-            ;; When cancelling the stream.
-            (faltoo-bridge-cancel-stream process))
-
-          ;; Then Claude is asked to interrupt, and the daemon lives on.
-          (should (equal (json-parse-string sent :object-type 'alist)
-                         '((command . "interrupt"))))
-          (should (process-live-p process)))
-      (delete-process process))))
-
-(ert-deftest faltoo-bridge-stopping-claude-daemon-confirms-running-background-tasks ()
-  "Scenario: Stopping a Claude daemon asks first when it would kill background tasks."
-  (dolist (answer '(nil t))
-    (let ((faltoo-bridge-daemons (make-hash-table :test #'equal))
-          (process (start-process "faltoo-test-daemon" nil "cat"))
-          asked)
-      (unwind-protect
-          (progn
-            ;; Given the daemon reported two running background tasks.
-            (puthash "/repo/" process faltoo-bridge-daemons)
-            (faltoo-bridge--daemon-handle-line
-             "/repo/" process "{\"type\":\"background-tasks\",\"count\":2}")
-
-            ;; When stopping it and answering ANSWER.
-            (cl-letf (((symbol-function 'yes-or-no-p)
-                       (lambda (prompt) (setq asked prompt) answer)))
-              (if answer
-                  (faltoo-bridge-stop-daemon "/repo/")
-                (should-error (faltoo-bridge-stop-daemon "/repo/") :type 'user-error)))
-
-            ;; Then the user was asked, and only a yes stops the daemon.
-            (should (string-match-p "2 Claude background tasks" asked))
-            (should (eq (not (process-live-p process)) answer))
-            (should (eq (null (gethash "/repo/" faltoo-bridge-daemons)) answer)))
-        (when (process-live-p process)
-          (delete-process process))))))
-
-(ert-deftest faltoo-bridge-btw-stream-parses-lines-and-reports-failures ()
-  "Scenario: A /btw bridge process yields one event per JSON line, then its outcome."
-  (pcase-dolist (`(,script ,expected-events ,expected-ok)
-                  '(;; Lines split across writes, with a blank line between.
-                    ("printf '{\"a\":'; sleep 0.1; printf '1}\\n\\n{\"b\":2}\\n'"
-                     (((a . 1)) ((b . 2))) t)
-                    ;; A failure reports its stderr as an error event.
-                    ("echo boom >&2; exit 3"
-                     (((classes . "error") (text . "boom"))) nil)))
-    (let (events outcome done)
-      (cl-letf (((symbol-function 'faltoo-bridge--command)
-                 (lambda (_args) (list "sh" "-c" script))))
-        (faltoo-bridge-btw "/repo/" "why?"
-                           (lambda (event) (push event events))
-                           (lambda (ok) (setq outcome ok done t)))
-        (with-timeout (5 (ert-fail "bridge process never finished"))
-          (while (not done) (accept-process-output nil 0.05))))
-      (should (equal (nreverse events) expected-events))
-      (should (eq outcome expected-ok)))))
-
-(ert-deftest faltoo-bridge-daemon-hands-claude-stream-events-to-the-request-layer ()
-  "Scenario: Claude's prompt echoes, notifications, and turn starts reach the request layer."
-  (let ((process (start-process "faltoo-test-daemon" nil "cat"))
-        (faltoo-bridge-claude-hook nil)
-        seen)
-    (unwind-protect
-        (progn
-          (process-put process 'faltoo-requests (make-hash-table :test #'equal))
-          (add-hook 'faltoo-bridge-claude-hook
-                    (lambda (workspace hook-process event)
-                      (push (list workspace (eq hook-process process) (alist-get 'type event)) seen)))
-
-          (dolist (line '("{\"type\":\"submitted\"}"
-                          "{\"type\":\"prompt\",\"text\":\"Hi\"}"
-                          "{\"type\":\"notification\",\"text\":\"# Background update\"}"
-                          "{\"type\":\"turn\",\"id\":\"turn-1\"}"))
-            (faltoo-bridge--daemon-handle-line "/repo/" process line))
-
-          (should (equal (reverse seen)
-                         '(("/repo/" t "submitted") ("/repo/" t "prompt")
-                           ("/repo/" t "notification") ("/repo/" t "turn")))))
-      (delete-process process))))
 
 (ert-deftest faltoo-chat-opens-editable-user-prompt ()
   "Scenario: Transcript opens with an editable user prompt."
@@ -832,82 +684,6 @@ Task completed."
       (faltoo-popup-read "Compact" "/tmp/repo/" (lambda (text) (push text submitted)) t)
       (with-current-buffer shown (faltoo-input-submit))
       (should (equal submitted '("" "use the helper"))))))
-
-(ert-deftest faltoo-claude-steer-writes-into-the-running-claude-answer ()
-  "Scenario: /steer sends popup text straight into the running Claude answer."
-  (should (assoc "/steer" (faltoo-connector-commands 'claude nil)))
-  (let ((faltoo-submitting-workspaces (make-hash-table :test #'equal))
-        sent queued)
-    (cl-letf (((symbol-function 'faltoo-active-workspace) (lambda () "/repo/"))
-              ((symbol-function 'faltoo-popup-read)
-               (lambda (title workspace on-submit &rest _)
-                 (should (equal (list title workspace) '("Steer the running answer" "/repo/")))
-                 (funcall on-submit "use the helper")))
-              ((symbol-function 'faltoo-bridge-claude-send) (lambda (&rest args) (setq sent args)))
-              ((symbol-function 'faltoo-request-message)
-               (lambda (text &rest args) (setq queued (cons text args)))))
-      ;; Given nothing is running, there is nothing to steer.
-      (should-error (faltoo-claude-steer) :type 'user-error)
-      (should-not sent)
-
-      ;; When a Claude answer is running, the popup text is written as a steer.
-      (faltoo-set-workspace-submitting "/repo/" t)
-      (faltoo-claude-steer)
-      (should (equal sent '("/repo/" "use the helper" "steer")))
-
-      ;; When the answer finished while typing, the text becomes the next prompt.
-      (setq sent nil)
-      (cl-letf (((symbol-function 'faltoo-popup-read)
-                 (lambda (_title _workspace on-submit &rest _)
-                   (faltoo-set-workspace-submitting "/repo/" nil)
-                   (funcall on-submit "use the helper"))))
-        (faltoo-claude-steer))
-      (should-not sent)
-      (should (equal queued '("use the helper" nil nil nil "/repo/"))))))
-
-(ert-deftest faltoo-claude-btw-streams-a-side-answer-into-a-reusable-buffer ()
-  "Scenario: /btw answers in its own buffer without taking focus; a new one replaces it."
-  (should (assoc "/btw" (faltoo-connector-commands 'claude nil)))
-  (let ((questions '("How many words?" "Which file?"))
-        calls)
-    (cl-letf (((symbol-function 'faltoo-active-workspace) (lambda () "/tmp/repo/"))
-              ((symbol-function 'faltoo-popup-read)
-               (lambda (title _workspace on-submit &rest _)
-                 (should (equal title "Side question"))
-                 (funcall on-submit (pop questions))))
-              ((symbol-function 'faltoo-bridge-btw)
-               (lambda (workspace question on-event on-done)
-                 (push (list workspace question on-event on-done) calls)
-                 (start-process "faltoo-test-btw" nil "cat"))))
-      (with-temp-buffer
-        (let ((origin (current-buffer)))
-          ;; Given a side question streams an answer.
-          (faltoo-claude-btw)
-          (pcase-let ((`(,workspace ,question ,on-event ,on-done) (car calls)))
-            (should (equal (list workspace question) '("/tmp/repo/" "How many words?")))
-            (funcall on-event '((classes . "tool") (text . "Read: notes.txt")))
-            (funcall on-event '((classes . "answer") (text . "Twelve.")))
-            (funcall on-done t))
-
-          ;; Then its buffer shows the question and answer, read-only, and focus stays put.
-          (should (eq (current-buffer) origin))
-          (with-current-buffer "*Faltoo BTW: repo*"
-            (should buffer-read-only)
-            (should (string-match-p "How many words\\?[^z]*> Read: notes.txt[^z]*Twelve\\." (buffer-string))))
-
-          ;; When asking another, then late output of the first arrives.
-          (faltoo-claude-btw)
-          (funcall (nth 2 (cadr calls)) '((classes . "answer") (text . "stale")))
-          (funcall (nth 2 (car calls)) '((classes . "answer") (text . "src/app.el")))
-
-          ;; Then the buffer holds only the new question and its answer.
-          (with-current-buffer "*Faltoo BTW: repo*"
-            (should (string-match-p "Which file\\?[^z]*src/app\\.el" (buffer-string)))
-            (should-not (string-match-p "How many words\\|stale\\|Twelve" (buffer-string)))
-            (kill-buffer)))))
-    (dolist (process (process-list))
-      (when (string-prefix-p "faltoo-test-btw" (process-name process))
-        (delete-process process)))))
 
 (ert-deftest faltoo-paste-image-inserts-a-path-claude-can-read ()
   "Scenario: A clipboard image is saved to a file and its path inserted."
@@ -1599,7 +1375,7 @@ removed")
        (with-current-buffer popup (erase-buffer))
 
        ;; When a message is sent.
-       (cl-letf (((symbol-function 'faltoo-bridge-claude-send)
+       (cl-letf (((symbol-function 'faltoo-connector-send)
                   (faltoo-test--stream-stub (lambda (_args _payload on-event on-done)
                     (funcall on-event '((classes . "status") (text . "Submitted message")))
                     (funcall on-event '((classes . "answer") (text . "hello from assistant")))
@@ -1629,7 +1405,7 @@ removed")
        (with-current-buffer popup (erase-buffer))
 
        ;; Given an Ask response receives a rate-limit event.
-       (cl-letf (((symbol-function 'faltoo-bridge-claude-send)
+       (cl-letf (((symbol-function 'faltoo-connector-send)
                   (faltoo-test--stream-stub (lambda (_args _payload on-event on-done)
                     (funcall on-event '((classes . "rate-limit") (text . "Remaining limit: 5h = 98%")))
                     (funcall on-event '((classes . "answer") (text . "popup answer")))
@@ -1655,290 +1431,6 @@ removed")
 
 ;;; Request specs
 
-(defun faltoo-test--claude-workspace (body)
-  "Call BODY with a Claude test workspace, its daemon process, and the sent prompts."
-  (faltoo-test--with-temp-git-file
-   '("one")
-   (lambda (_file root)
-     (faltoo-test--kill-chat-buffer)
-     (let* ((workspace (file-truename root))
-            (faltoo-submitting-workspaces (make-hash-table :test #'equal))
-            (faltoo-claude-prompts (make-hash-table :test #'equal))
-            (faltoo-queue-paused-workspaces (make-hash-table :test #'equal))
-            (process (start-process "faltoo-test-daemon" nil "cat"))
-            sent)
-       (process-put process 'faltoo-requests (make-hash-table :test #'equal))
-       (unwind-protect
-           (cl-letf (((symbol-function 'faltoo-bridge-claude-send)
-                      (lambda (_workspace text &optional command)
-                        (setq sent (append sent (list (if command (list command text) text))))
-                        process))
-                     ((symbol-function 'ding) #'ignore))
-             (funcall body workspace process (lambda () sent)))
-         (delete-process process)
-         (with-current-buffer (faltoo-queue-buffer workspace) (erase-buffer))
-         (kill-buffer (faltoo-queue-buffer-name-for workspace)))))))
-
-(defun faltoo-test--claude-event (workspace process &rest event)
-  "Deliver Claude stream EVENT, an alist of key/value pairs, for WORKSPACE."
-  (run-hook-with-args 'faltoo-bridge-claude-hook workspace process
-                      (cl-loop for (key value) on event by #'cddr collect (cons key value))))
-
-(defun faltoo-test--claude-turn (process id &rest texts)
-  "Stream answer TEXTS for Claude turn ID and complete it."
-  (let ((callbacks (gethash id (process-get process 'faltoo-requests))))
-    (dolist (text texts)
-      (funcall (car callbacks) `((classes . "answer") (text . ,text))))
-    (funcall (cdr callbacks) t)))
-
-(ert-deftest faltoo-request-claude-status-lines-follow-the-last-answer-or-join-the-open-one ()
-  "Scenario: A model switch shows as a quoted line, never as a user turn or prompt text."
-  (faltoo-test--claude-workspace
-   (lambda (workspace process _sent)
-     ;; Given an answered prompt and a draft.
-     (faltoo-request-message "question" nil nil nil workspace)
-     (faltoo-test--claude-event workspace process 'type "prompt" 'text "question")
-     (faltoo-test--claude-event workspace process 'type "turn" 'id "turn-1")
-     (faltoo-test--claude-turn process "turn-1" "the answer")
-     (with-current-buffer (faltoo-test--chat-buffer-name)
-       (goto-char (point-max))
-       (insert "draft"))
-
-     ;; When Claude reports switches while idle, they follow the last answer,
-     ;; above the prompt and its draft.
-     (faltoo-test--claude-event workspace process 'type "status" 'text "Set model to `fable`")
-     (faltoo-test--claude-event workspace process 'type "status" 'text "Set model to `opus`")
-     (with-current-buffer (faltoo-test--chat-buffer-name)
-       (should (string-match-p
-                (concat "the answer\n\n> Assistant took[^\n]*\n\n> Set model to `fable`\n\n"
-                        "> Set model to `opus`\n\n---\n# User\n\ndraft\\'")
-                (buffer-string)))
-       (should (string= (faltoo-chat--prompt-text) "draft"))
-       (delete-region faltoo-chat-prompt-marker (point-max)))
-
-     ;; When one arrives while an answer is open, it joins that answer.
-     (faltoo-request-message "next" nil nil nil workspace)
-     (faltoo-test--claude-event workspace process 'type "status" 'text "Set model to `sonnet`")
-     (with-current-buffer (faltoo-test--chat-buffer-name)
-       (should (string-match-p "next\n\n---\n# Assistant · answering\n\n> Set model to `sonnet`\n"
-                               (buffer-string)))))))
-
-(ert-deftest faltoo-request-claude-prompt-stays-visible-and-owns-its-echoed-turn ()
-  "Scenario: A Claude prompt shows when sent, and the turn after its echo streams to its popup."
-  (faltoo-test--claude-workspace
-   (lambda (workspace process sent)
-     (let ((popup (get-buffer-create "*Faltoo Test Popup*"))
-           done)
-       (with-current-buffer popup (erase-buffer))
-       ;; Given an Ask prompt is sent to Claude.
-       (faltoo-request-message "question" popup (lambda (ok) (setq done ok)) nil workspace)
-       (faltoo-request-message "follow-up" nil nil nil workspace)
-
-       ;; Then it is shown with an answering section, and the next prompt waits.
-       (should (equal (funcall sent) '("question")))
-       (should (faltoo-workspace-submitting-p workspace))
-       (with-current-buffer (faltoo-test--chat-buffer-name)
-         (should (string-match-p "# User\n\nquestion\n\n---\n# Assistant · answering\n*\\'"
-                                 (buffer-string))))
-
-       ;; When the daemon confirms it.
-       (faltoo-test--claude-event workspace process 'type "submitted")
-       (with-current-buffer (faltoo-test--chat-buffer-name)
-         (should (string-match-p "# Assistant · answering\n\n> Submitted message" (buffer-string))))
-
-       ;; When Claude echoes it and answers in a turn.
-       (faltoo-test--claude-event workspace process 'type "prompt" 'text "question")
-       (faltoo-test--claude-event workspace process 'type "turn" 'id "turn-1")
-       (faltoo-test--claude-turn process "turn-1" "the answer")
-
-       ;; Then the echo adds no second copy, transcript and popup show the answer,
-       ;; its callback runs, and the queue moves on.
-       (with-current-buffer (faltoo-test--chat-buffer-name)
-         (should (string-match-p "# User\n\nquestion\n\n---\n# Assistant[^\n]*\n\n> Submitted message[^\n]*\n\nthe answer"
-                                 (buffer-string)))
-         (should (= (how-many "^question$" (point-min) (point-max)) 1))
-         (should (= (how-many "^# Assistant" (point-min)
-                              (save-excursion (goto-char (point-min)) (search-forward "follow-up")))
-            1)))
-       (with-current-buffer popup
-         (should (string-match-p "the answer" (buffer-string))))
-       (should (eq done t))
-       (should (equal (funcall sent) '("question" "follow-up")))
-       (kill-buffer popup)))))
-
-(ert-deftest faltoo-claude-model-and-effort-pick-from-what-claude-offers ()
-  "Scenario: /model lists Claude's models and /effort the current model's levels, current marked."
-  (dolist (case '((faltoo-claude-model "Sonnet 5.5" "set-model" "sonnet"
-                                        ("Opus 5.5" "Sonnet 5.5" "Haiku 4.5")
-                                        ("  current · Complex work" "  Everyday tasks" "  Quick answers"))
-                  (faltoo-claude-effort "high" "set-effort" "high"
-                                         ("low" "medium" "high" "max")
-                                         ("" "  current" "" ""))))
-    (pcase-let ((`(,command ,pick ,request ,value ,labels ,annotations) case)
-                (requests nil) (shown nil))
-      (cl-letf (((symbol-function 'faltoo-active-workspace) (lambda () "/repo/"))
-                ;; Given Claude runs Opus 5.5 at medium effort.
-                ((symbol-function 'faltoo-bridge-claude-request)
-                 (lambda (workspace name &optional payload)
-                   (push (list workspace name payload) requests)
-                   '((models ((value . "opus") (resolvedModel . "claude-opus-5-5")
-                              (displayName . "Opus 5.5") (description . "Complex work")
-                              (supportedEffortLevels "low" "medium" "high" "max"))
-                             ((value . "sonnet") (resolvedModel . "claude-sonnet-5-5")
-                              (displayName . "Sonnet 5.5") (description . "Everyday tasks")
-                              (supportedEffortLevels "low" "high"))
-                             ((value . "haiku") (resolvedModel . "claude-haiku-4-5")
-                              (displayName . "Haiku 4.5") (description . "Quick answers")))
-                     (model . "claude-opus-5-5")
-                     (effort . "medium"))))
-                ((symbol-function 'completing-read)
-                 (lambda (_prompt collection &rest _args)
-                   (let ((annotate (completion-metadata-get
-                                    (completion-metadata "" collection nil)
-                                    'annotation-function))
-                         (all (all-completions "" collection)))
-                     (setq shown (list all (mapcar (lambda (label)
-                                                     (substring-no-properties
-                                                      (or (funcall annotate label) "")))
-                                                   all)))
-                     pick))))
-        ;; When picking from the command's list.
-        (funcall command))
-
-      ;; Then the list is Claude's, the current choice is marked, and the pick is sent.
-      (should (equal shown (list labels annotations)))
-      (should (equal (reverse requests)
-                     `(("/repo/" "models" nil)
-                       ("/repo/" ,request ((value . ,value)))))))))
-
-(ert-deftest faltoo-claude-compact-sends-its-focus-as-a-request ()
-  "Scenario: /compact asks for an optional focus and runs as a request in the transcript."
-  (should (assoc "/compact" (faltoo-connector-commands 'claude nil)))
-  (faltoo-test--claude-workspace
-   (lambda (workspace process sent)
-     (cl-letf (((symbol-function 'faltoo-active-workspace) (lambda () workspace))
-               ((symbol-function 'faltoo-popup-read)
-                (lambda (title popup-workspace on-submit allow-empty)
-                  ;; The focus is optional.
-                  (should (equal (list title popup-workspace allow-empty)
-                                 (list "Compact the conversation (optional focus)" workspace t)))
-                  (funcall on-submit "keep the bridge"))))
-       ;; When compacting an idle workspace.
-       (faltoo-claude-compact)
-
-       ;; Then it is a request with the focus shown and sent as a slash command.
-       (should (equal (funcall sent) '("/compact keep the bridge")))
-       (should (faltoo-workspace-submitting-p workspace))
-       (with-current-buffer (faltoo-test--chat-buffer-name)
-         (should (string-match-p "# User\n\n/compact keep the bridge\n\n---\n# Assistant · answering"
-                                 (buffer-string))))
-
-       ;; And its answer streams in when Claude starts the turn.
-       (faltoo-test--claude-event workspace process 'type "prompt" 'text "/compact keep the bridge")
-       (faltoo-test--claude-event workspace process 'type "turn" 'id "turn-1")
-       (let ((callbacks (gethash "turn-1" (process-get process 'faltoo-requests))))
-         (funcall (car callbacks) '((classes . "status") (text . "Conversation compacted: 812,402 → 24,310 tokens")))
-         (funcall (cdr callbacks) t))
-       (with-current-buffer (faltoo-test--chat-buffer-name)
-         (should (string-match-p "> Conversation compacted: 812,402 → 24,310 tokens" (buffer-string))))
-
-       ;; Given an answer is running, compacting waits for it.
-       (faltoo-set-workspace-submitting workspace t)
-       (should-error (faltoo-claude-compact) :type 'user-error)))))
-
-(ert-deftest faltoo-bridge-claude-daemon-gets-the-context-warning-levels ()
-  "Scenario: Claude daemons start with the configured context warning levels."
-  (let ((faltoo-bridge-daemons (make-hash-table :test #'equal))
-        (faltoo-claude-context-warnings '(500000 750000))
-        (real-make-process (symbol-function 'make-process))
-        command)
-    (cl-letf (((symbol-function 'faltoo-bridge--command) (lambda (args &rest _) args))
-              ((symbol-function 'make-process)
-               (lambda (&rest plist)
-                 (setq command (plist-get plist :command))
-                 (funcall real-make-process :name "faltoo-test" :command '("cat")))))
-      (unwind-protect
-          (faltoo-bridge--ensure-daemon "/repo/")
-        (delete-process (gethash "/repo/" faltoo-bridge-daemons))))
-    (should (equal (member "--context-warnings" command) '("--context-warnings" "500000,750000")))))
-
-(ert-deftest faltoo-request-claude-turn-without-prompt-streams-under-background-update ()
-  "Scenario: A turn Claude starts while idle streams under its notification."
-  (faltoo-test--claude-workspace
-   (lambda (workspace process _sent)
-     ;; Given Claude starts a turn itself while the workspace is idle.
-     (faltoo-test--claude-event workspace process 'type "notification"
-                                'text "# Background update\n\nsource: Claude Code\n\n## message\nTask done")
-     (faltoo-test--claude-event workspace process 'type "turn" 'id "turn-1")
-
-     ;; Then it is a running, cancellable request.
-     (should (faltoo-workspace-submitting-p workspace))
-     (faltoo-test--claude-turn process "turn-1" "bg-ok")
-
-     ;; And it streams under its own Background Update heading.
-     (with-current-buffer (faltoo-test--chat-buffer-name)
-       (should (string-match-p
-                "# Background Update\n\n> Source: Claude Code\n\nTask done\n\n---\n# Assistant[^\n]*\n\nbg-ok"
-                (buffer-string))))
-     (should-not (faltoo-workspace-submitting-p workspace)))))
-
-(ert-deftest faltoo-request-claude-turn-racing-a-sent-prompt-joins-its-section ()
-  "Scenario: A background turn before a sent prompt's echo streams into that prompt's section."
-  (faltoo-test--claude-workspace
-   (lambda (workspace process sent)
-     (let ((popup (get-buffer-create "*Faltoo Test Popup*"))
-           done)
-       (with-current-buffer popup (erase-buffer))
-       ;; Given a prompt is in flight when Claude starts a background turn.
-       (faltoo-request-message "question" popup (lambda (ok) (setq done ok)) nil workspace)
-       (faltoo-request-message "follow-up" nil nil nil workspace)
-       (faltoo-test--claude-event workspace process 'type "notification" 'text "# Background update")
-       (faltoo-test--claude-event workspace process 'type "turn" 'id "turn-1")
-       (faltoo-test--claude-turn process "turn-1" "bg-ok")
-
-       ;; Then the prompt is still answering, the popup did not get the
-       ;; background text, and the queue waits.
-       (should (faltoo-workspace-submitting-p workspace))
-       (should-not done)
-       (with-current-buffer popup
-         (should-not (string-match-p "bg-ok" (buffer-string))))
-       (should (equal (funcall sent) '("question")))
-
-       ;; When the prompt's own turn follows.
-       (faltoo-test--claude-event workspace process 'type "prompt" 'text "question")
-       (faltoo-test--claude-event workspace process 'type "turn" 'id "turn-2")
-       (faltoo-test--claude-turn process "turn-2" "the answer")
-
-       ;; Then one section holds both, the popup gets its answer, and the queue continues.
-       (with-current-buffer (faltoo-test--chat-buffer-name)
-         (should (string-match-p "question[^z]*bg-ok[^z]*the answer" (buffer-string)))
-         (should (= (how-many "^# Assistant" (point-min)
-                              (save-excursion (goto-char (point-min)) (search-forward "follow-up")))
-            1)))
-       (with-current-buffer popup
-         (should (string-match-p "the answer" (buffer-string))))
-       (should (eq done t))
-       (should (equal (funcall sent) '("question" "follow-up")))
-       (kill-buffer popup)))))
-
-(ert-deftest faltoo-request-claude-daemon-exit-requeues-the-in-flight-prompt ()
-  "Scenario: A Claude daemon dying before echoing a prompt returns it to a paused queue."
-  (faltoo-test--claude-workspace
-   (lambda (workspace _process _sent)
-     ;; Given a prompt is in flight.
-     (faltoo-request-message "question" nil nil nil workspace)
-
-     ;; When the daemon exits.
-     (run-hook-with-args 'faltoo-bridge-daemon-exit-hook workspace "No conversation found")
-
-     ;; Then its section shows the error, the workspace is idle, the queue
-     ;; paused, and the prompt kept.
-     (with-current-buffer (faltoo-test--chat-buffer-name)
-       (should (string-match-p "Error: No conversation found" (buffer-string))))
-     (should-not (faltoo-workspace-submitting-p workspace))
-     (should (faltoo-queue-paused-p workspace))
-     (should (= (faltoo-queue-count workspace) 1)))))
-
 (ert-deftest faltoo-request-message-records-source-prompt-in-transcript ()
   "Scenario: Source-buffer prompts are written to transcript before assistant output."
   (faltoo-test--with-temp-git-file
@@ -1946,7 +1438,7 @@ removed")
    (lambda (_file _root)
      (faltoo-test--kill-chat-buffer)
      ;; Given the bridge will immediately stream an assistant answer.
-     (cl-letf (((symbol-function 'faltoo-bridge-claude-send)
+     (cl-letf (((symbol-function 'faltoo-connector-send)
                 (faltoo-test--stream-stub (lambda (_args _payload on-event on-done)
                   (funcall on-event '((classes . "answer") (text . "assistant answer")))
                   (funcall on-done t))))
@@ -2096,7 +1588,7 @@ removed")
    (lambda (_file _root)
      (faltoo-test--kill-chat-buffer)
      ;; Given the bridge will immediately stream the review answer.
-     (cl-letf (((symbol-function 'faltoo-bridge-claude-send)
+     (cl-letf (((symbol-function 'faltoo-connector-send)
                 (faltoo-test--stream-stub (lambda (_args _payload on-event on-done)
                   (funcall on-event '((classes . "answer") (text . "review answer")))
                   (funcall on-done t))))
@@ -2124,7 +1616,7 @@ removed")
      (let ((faltoo-submitting-workspaces (make-hash-table :test #'equal))
            (started-workspaces nil))
        ;; Given bridge streams stay running until the test ends.
-       (cl-letf (((symbol-function 'faltoo-bridge-claude-send)
+       (cl-letf (((symbol-function 'faltoo-connector-send)
                   (faltoo-test--stream-stub (lambda (_args payload _on-event _on-done)
                     (push (alist-get 'workspace payload) started-workspaces)))))
 
@@ -2148,7 +1640,7 @@ removed")
            (faltoo-queue-paused-workspaces (make-hash-table :test #'equal))
            cancelled done)
        ;; Given a request is running for the current workspace.
-       (cl-letf (((symbol-function 'faltoo-bridge-claude-send)
+       (cl-letf (((symbol-function 'faltoo-connector-send)
                   (faltoo-test--stream-stub (lambda (_args _payload _on-event on-done)
                     (setq done on-done)
                     'bridge-process)))
@@ -2183,7 +1675,7 @@ removed")
      (let ((faltoo-submitting-workspaces (make-hash-table :test #'equal))
            done-a done-b)
        ;; Given two repo requests are running.
-       (cl-letf (((symbol-function 'faltoo-bridge-claude-send)
+       (cl-letf (((symbol-function 'faltoo-connector-send)
                   (faltoo-test--stream-stub (lambda (_args payload _on-event on-done)
                     (if (string= (alist-get 'workspace payload) (file-truename root-a))
                         (setq done-a on-done)
@@ -2212,7 +1704,7 @@ removed")
        (with-current-buffer popup (erase-buffer))
 
        ;; Given the bridge reports a stream error and fails the request.
-       (cl-letf (((symbol-function 'faltoo-bridge-claude-send)
+       (cl-letf (((symbol-function 'faltoo-connector-send)
                   (faltoo-test--stream-stub (lambda (_args _payload on-event on-done)
                     (funcall on-event '((classes . "error")
                                         (text . "Claude exited")))
@@ -2455,7 +1947,7 @@ removed")
                (set-window-start window (point-min))
 
                ;; When the answer finishes streaming.
-               (cl-letf (((symbol-function 'faltoo-bridge-claude-send)
+               (cl-letf (((symbol-function 'faltoo-connector-send)
                           (faltoo-test--stream-stub (lambda (_args _payload on-event on-done)
                             (funcall on-event '((classes . "answer") (text . "\nnew answer")))
                             (funcall on-done t))))
@@ -3932,7 +3424,7 @@ old three
            (faltoo-queue-paused-workspaces (make-hash-table :test #'equal))
            calls completions)
        (faltoo-test--kill-chat-buffer)
-       (cl-letf (((symbol-function 'faltoo-bridge-claude-send)
+       (cl-letf (((symbol-function 'faltoo-connector-send)
                   (faltoo-test--stream-stub (lambda (_args payload _on-event on-done)
                     (setq calls (append calls (list (alist-get 'text payload)))
                           completions (append completions (list on-done)))
