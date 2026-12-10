@@ -428,4 +428,23 @@
       (should (string-match-p (regexp-quote aligned) (buffer-string)))
       (should (string-match-p (regexp-quote fenced) (buffer-string))))))
 
+(ert-deftest faltoo-git-review-highlights-the-words-changed-within-a-line ()
+  "Scenario: A rewritten line also marks which of its words changed; new lines do not."
+  (faltoo-git-test--with-review
+   "def function(list: type): list\nkeep\n"
+   "def function(List: type): List\nkeep\nbrand new line\n"
+   (lambda (_file)
+     (cl-flet ((refined (face)
+                 (mapcar (lambda (overlay) (buffer-substring-no-properties (overlay-start overlay) (overlay-end overlay)))
+                         (sort (seq-filter (lambda (overlay) (eq (overlay-get overlay 'face) face))
+                                           (overlays-in (point-min) (point-max)))
+                               (lambda (a b) (< (overlay-start a) (overlay-start b)))))))
+       ;; Then the removed and added rows mark their changed words, and the
+       ;; added-only line has nothing to compare with.
+       (should (equal (refined 'diff-refine-removed) '("list" "list")))
+       (should (equal (refined 'diff-refine-added) '("List" "List")))
+       ;; When the review refreshes, the marks are not doubled.
+       (faltoo-review-refresh-buffer)
+       (should (equal (refined 'diff-refine-added) '("List" "List")))))))
+
 ;;; faltoo-review-git-test.el ends here

@@ -50,6 +50,9 @@
       (magit-insert-section (diffbuf)
         (magit-insert-unstaged-changes)
         (magit-insert-staged-changes))
+      ;; Mark the words changed within rewritten lines, as Magit does.
+      (let ((magit-diff-refine-hunk 'all))
+        (magit-diff-update-hunk-refinement))
       (set-buffer-modified-p nil)
       (oref magit-root-section children))))
 
@@ -300,6 +303,17 @@ The unstaged pass maps worktree to index; the staged pass uses that same map."
                    (overlay-put overlay 'faltoo-review-diff t)
                    (overlay-put overlay 'faltoo-review-hunk section)
                    (overlay-put overlay 'faltoo-review-diff-row row-start))
+                 ;; Copy Magit's word marks for this row; its text starts after the +/-.
+                 (dolist (fine (with-current-buffer faltoo-review-diff-buffer
+                                 (overlays-in row-start (+ row-start (length row)))))
+                   ;; Refinement also leaves a faceless overlay over each whole row.
+                   (when (and (eq (overlay-get fine 'diff-mode) 'fine) (overlay-get fine 'face))
+                     (let ((overlay (make-overlay
+                                     (+ beg (max 0 (- (overlay-start fine) row-start 1)))
+                                     (+ beg (- (min (overlay-end fine) (+ row-start (length row)))
+                                               row-start 1)))))
+                       (overlay-put overlay 'face (overlay-get fine 'face))
+                       (overlay-put overlay 'faltoo-review-refine t))))
                  (when block-start
                    (push (copy-marker beg t) faltoo-review-hunk-positions)
                    (setq block-start nil))
@@ -319,6 +333,7 @@ The unstaged pass maps worktree to index; the staged pass uses that same map."
          (line 1)
          positions)
     (remove-overlays (point-min) (point-max) 'faltoo-review-diff t)
+    (remove-overlays (point-min) (point-max) 'faltoo-review-refine t)
     (erase-buffer)
     (insert-file-contents faltoo-review-source-file)
     (goto-char (point-max))
