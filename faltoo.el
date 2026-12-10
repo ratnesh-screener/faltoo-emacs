@@ -7,42 +7,20 @@
 (add-to-list 'load-path (expand-file-name "lisp" faltoo-root))
 (add-to-list 'load-path (expand-file-name "connectors" faltoo-root))
 
-(require 'faltoo-core)
-(require 'faltoo-connector)
-(require 'faltoo-ui)
-(require 'faltoo-session)
-(require 'faltoo-prompts)
-(require 'faltoo-chat)
-(require 'faltoo-queue)
-(require 'faltoo-request)
-(require 'faltoo-ask)
-(require 'faltoo-comments)
-(require 'faltoo-review)
-(require 'faltoo-claude)
-(require 'faltoo-agy)
+(defconst faltoo-features
+  '(faltoo-core faltoo-connector faltoo-ui faltoo-session faltoo-prompts faltoo-chat
+    faltoo-queue faltoo-request faltoo-ask faltoo-comments faltoo-review
+    faltoo-claude faltoo-agy)
+  "Faltoo's modules, in dependency order.")
 
-(defconst faltoo-reload-files
-  '("lisp/faltoo-core.el"
-    "lisp/faltoo-ui.el"
-    "lisp/faltoo-session.el"
-    "lisp/faltoo-prompts.el"
-    "lisp/faltoo-connector.el"
-    "lisp/faltoo-chat.el"
-    "lisp/faltoo-queue.el"
-    "lisp/faltoo-request.el"
-    "lisp/faltoo-ask.el"
-    "lisp/faltoo-comments.el"
-    "lisp/faltoo-review.el"
-    "connectors/faltoo-claude.el"
-    "connectors/faltoo-agy.el"
-    "faltoo.el")
-  "Files `faltoo-reload' loads, in dependency order, relative to `faltoo-root'.")
+(mapc #'require faltoo-features)
 
 (defun faltoo-reload ()
-  "Reload Faltoo Emacs without restarting Emacs."
+  "Reload Faltoo's source without restarting Emacs or its CLI processes."
   (interactive)
-  (dolist (file faltoo-reload-files)
-    (load-file (expand-file-name file faltoo-root)))
+  (dolist (feature faltoo-features)
+    (load-file (locate-library (format "%s.el" feature))))
+  (load-file (expand-file-name "faltoo.el" faltoo-root))
   (message "Faltoo reloaded"))
 
 (defvar faltoo-command-map (make-sparse-keymap)
@@ -61,7 +39,7 @@
                    ("j" . faltoo-queue-open)
                    ("o" . faltoo-chat-directory)
                    ("r" . faltoo-reload)
-                   ("R" . faltoo-restart-daemon)
+                   ("R" . faltoo-restart)
                    ("b" . faltoo-choose-connector)
                    ("A" . faltoo-subagent)
                    ("q" . faltoo-request-cancel)

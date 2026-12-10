@@ -61,5 +61,24 @@ ANNOTATION returns an item's completion annotation. A repeated label gets
                      (car (split-string (or (documentation (cdr command)) "") "\n"))))
            #'ignore)))))
 
+;; Keys for commands each connector implements its own way.
+
+(defun faltoo--run-command (name)
+  "Run the workspace connector's command NAME."
+  (let ((workspace (faltoo-workspace)))
+    (call-interactively
+     (or (cdr (assoc name (faltoo-connector-commands (faltoo-connector workspace) workspace)))
+         (user-error "%s has no %s command" (faltoo-connector workspace) name)))))
+
+(defun faltoo-subagent ()
+  "Run the workspace connector's /agents command."
+  (interactive)
+  (faltoo--run-command "/agents"))
+
+(defun faltoo-restart ()
+  "Run the workspace connector's /restart command."
+  (interactive)
+  (faltoo--run-command "/restart"))
+
 (provide 'faltoo-session)
 ;;; faltoo-session.el ends here

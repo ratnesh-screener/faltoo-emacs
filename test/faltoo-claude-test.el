@@ -565,12 +565,12 @@ Binds `written', a function returning the messages written to it."
                                              (tasks . [((task_id . "b1"))]))))
         (should-not (buffer-local-value 'faltoo-claude--idle-timer (process-buffer process)))
         ;; When declining to stop, Claude keeps running.
-        (should-error (faltoo-restart-daemon) :type 'user-error)
+        (should-error (faltoo-restart) :type 'user-error)
         (should (string-match-p "kills 1 Claude background tasks" asked))
         (should (process-live-p process))
         ;; When confirming, it stops.
         (setq answer t)
-        (faltoo-restart-daemon)
+        (faltoo-restart)
         (should-not (process-live-p process))))))
 
 ;;; Commands

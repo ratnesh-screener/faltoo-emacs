@@ -569,7 +569,7 @@ Claude answers within a second, even mid-turn."
       (user-error "Kept Claude running"))
     (faltoo-claude--quit process)))
 
-(defun faltoo-restart-daemon ()
+(defun faltoo-claude-restart ()
   "Stop this workspace's Claude, e.g. to re-read CLAUDE.md.
 The next prompt starts it again."
   (interactive)
@@ -615,7 +615,8 @@ The next prompt starts it again."
     ("/compact" . faltoo-claude-compact)
     ("/model" . faltoo-claude-model)
     ("/effort" . faltoo-claude-effort)
-    ("/agents" . faltoo-claude-agents)))
+    ("/agents" . faltoo-claude-agents)
+    ("/restart" . faltoo-claude-restart)))
 
 ;;; Commands
 

@@ -235,14 +235,6 @@ Only tagged highlights: comments put their own overlays in transcripts too."
     (faltoo-agent-refresh)
     (pop-to-buffer (current-buffer) #'display-buffer-pop-up-window)))
 
-(defun faltoo-subagent ()
-  "Run the workspace connector's /agents command."
-  (interactive)
-  (let ((workspace (faltoo-workspace)))
-    (call-interactively
-     (or (cdr (assoc "/agents" (faltoo-connector-commands (faltoo-connector workspace) workspace)))
-         (user-error "%s has no sub-agents" (faltoo-connector workspace))))))
-
 (defun faltoo-chat-refresh (&optional workspace)
   "Refresh the transcript from the workspace's Claude session."
   (interactive)
