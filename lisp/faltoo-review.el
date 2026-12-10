@@ -234,6 +234,14 @@ Unchanged files open as review buffers too and join the review set."
     (list :background (if staged (color-darken-name background 40) background)
           :extend t)))
 
+(defun faltoo-review--word-face (type staged)
+  "Return the face for a changed word: a shade off its row's background.
+Emacs's own refine faces are far brighter than the muted rows."
+  (let ((background (plist-get (faltoo-review--line-background-face type staged) :background)))
+    (list :background (if (color-dark-p (color-name-to-rgb background))
+                          (color-lighten-name background 8)
+                        (color-darken-name background 8)))))
+
 (defun faltoo-review--file-type (file)
   "Classify FILE by content before opening it in a source buffer."
   (let ((mime (with-temp-buffer
@@ -324,7 +332,7 @@ The unstaged pass maps worktree to index; the staged pass uses that same map."
                                      (+ beg (max 0 (- (overlay-start fine) row-start 1)))
                                      (+ beg (- (min (overlay-end fine) (+ row-start (length row)))
                                                row-start 1)))))
-                       (overlay-put overlay 'face (overlay-get fine 'face))
+                       (overlay-put overlay 'face (faltoo-review--word-face type staged))
                        (overlay-put overlay 'faltoo-review-refine t))))
                  (when block-start
                    (push (copy-marker beg t) faltoo-review-hunk-positions)
