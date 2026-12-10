@@ -604,7 +604,7 @@ Claude answers within a second, even mid-turn."
   "Stop this workspace's Claude, e.g. to re-read CLAUDE.md.
 The next prompt starts it again."
   (interactive)
-  (let ((workspace (faltoo-active-workspace)))
+  (let ((workspace (faltoo-workspace)))
     (unless (gethash workspace faltoo-claude-processes)
       (user-error "No Claude running for this workspace"))
     (faltoo-claude-stop workspace)
@@ -659,13 +659,13 @@ The next prompt starts it again."
 (defun faltoo-claude-reset ()
   "Start a fresh session for the current workspace."
   (interactive)
-  (faltoo-claude--switch-session (faltoo-active-workspace) (faltoo-claude--uuid))
+  (faltoo-claude--switch-session (faltoo-workspace) (faltoo-claude--uuid))
   (message "Faltoo session reset"))
 
 (defun faltoo-claude-name (name)
   "Name the current session NAME, as the CLI's /rename does."
   (interactive (list (read-string "Session name: ")))
-  (let* ((workspace (faltoo-active-workspace))
+  (let* ((workspace (faltoo-workspace))
          (session-id (faltoo-claude--session-id workspace))
          (file (faltoo-claude--session-file workspace session-id)))
     ;; Claude can neither resume nor reuse the id of a file without messages.
@@ -681,7 +681,7 @@ The next prompt starts it again."
 (defun faltoo-claude-steer ()
   "Steer the running Claude answer; Claude takes the text at its next step."
   (interactive)
-  (let ((workspace (faltoo-active-workspace)))
+  (let ((workspace (faltoo-workspace)))
     (unless (faltoo-workspace-submitting-p workspace)
       (user-error "No running Claude answer to steer"))
     (faltoo-popup-read
@@ -701,7 +701,7 @@ The next prompt starts it again."
 (defun faltoo-claude-compact ()
   "Compact the Claude conversation; an optional focus says what the summary keeps."
   (interactive)
-  (let ((workspace (faltoo-active-workspace)))
+  (let ((workspace (faltoo-workspace)))
     (when (faltoo-workspace-submitting-p workspace)
       (user-error "Wait for the running answer to finish"))
     (faltoo-popup-read
@@ -731,7 +731,7 @@ Claude switches only the running process; restarts pass the choice as flags."
 (defun faltoo-claude-model ()
   "Switch the Claude model for this session; the current one is annotated."
   (interactive)
-  (let* ((workspace (faltoo-active-workspace))
+  (let* ((workspace (faltoo-workspace))
          (reply (faltoo-claude--models workspace))
          (model (faltoo-session-pick
                  "Model: " (alist-get 'models reply)
@@ -748,7 +748,7 @@ Claude switches only the running process; restarts pass the choice as flags."
 (defun faltoo-claude-effort ()
   "Set Claude's reasoning effort from the levels the current model supports."
   (interactive)
-  (let* ((workspace (faltoo-active-workspace))
+  (let* ((workspace (faltoo-workspace))
          (reply (faltoo-claude--models workspace))
          (model (cl-find (alist-get 'model reply) (alist-get 'models reply)
                          :key (lambda (model) (alist-get 'resolvedModel model))
@@ -775,7 +775,7 @@ Claude switches only the running process; restarts pass the choice as flags."
   "Ask Claude a side question, answered from an unsaved fork of the session.
 The answer streams into a reusable buffer shown without taking focus."
   (interactive)
-  (let ((workspace (faltoo-active-workspace)))
+  (let ((workspace (faltoo-workspace)))
     (faltoo-popup-read "Side question" workspace
                        (lambda (question) (faltoo-claude--btw-ask workspace question)))))
 
@@ -788,6 +788,7 @@ The answer streams into a reusable buffer shown without taking focus."
     (with-current-buffer buf
       (faltoo-btw-mode)
       (setq default-directory workspace
+            faltoo-buffer-workspace workspace
             faltoo-btw-question token)
       (let ((inhibit-read-only t))
         (erase-buffer)
@@ -819,7 +820,7 @@ The answer streams into a reusable buffer shown without taking focus."
 (defun faltoo-claude-status ()
   "Show the current session, its model, and its context size."
   (interactive)
-  (let* ((workspace (faltoo-active-workspace))
+  (let* ((workspace (faltoo-workspace))
          (session-id (faltoo-claude--session-id workspace))
          (file (faltoo-claude--session-file workspace session-id))
          (records (and (file-exists-p file) (faltoo-claude--records file)))
@@ -828,7 +829,8 @@ The answer streams into a reusable buffer shown without taking focus."
          (usage (alist-get 'usage reply))
          (buf (faltoo-popup-buffer "*Faltoo Status*" #'faltoo-popup-mode)))
     (with-current-buffer buf
-      (setq default-directory workspace)
+      (setq default-directory workspace
+            faltoo-buffer-workspace workspace)
       (let ((inhibit-read-only t))
         (faltoo-compose-insert-title "Faltoo Status")
         (insert "\n---\n## Session\n"
@@ -853,7 +855,7 @@ The answer streams into a reusable buffer shown without taking focus."
 (defun faltoo-claude-resume (&optional session-id)
   "Resume SESSION-ID, or a picked session, for the current workspace."
   (interactive)
-  (let* ((workspace (faltoo-active-workspace))
+  (let* ((workspace (faltoo-workspace))
          (session-id
           (or session-id
               (file-name-base
@@ -871,7 +873,7 @@ The answer streams into a reusable buffer shown without taking focus."
 (defun faltoo-claude-agents ()
   "Open a sub-agent's conversation; on an `Agent:' line, that sub-agent."
   (interactive)
-  (let* ((workspace (faltoo-active-workspace))
+  (let* ((workspace (faltoo-workspace))
          (agents (or (faltoo-claude--subagents workspace)
                      (user-error "No sub-agents in this Claude session")))
          (at-point (save-excursion

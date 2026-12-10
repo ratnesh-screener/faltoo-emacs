@@ -344,7 +344,7 @@ The unstaged pass maps worktree to index; the staged pass uses that same map."
 
 (defun faltoo-review--attach-comments (file buffer)
   "Attach pending comments for FILE to generated review BUFFER."
-  (dolist (comment (faltoo-comments--list (faltoo-comments--workspace)))
+  (dolist (comment (faltoo-comments--list (faltoo-workspace)))
     (when (and (string= file (faltoo-comment-path comment))
                (not (eq buffer (faltoo-comment-source-buffer comment))))
       (faltoo-comments--delete-overlays (list comment))
@@ -402,7 +402,7 @@ The unstaged pass maps worktree to index; the staged pass uses that same map."
          (old-workspace faltoo-review-workspace)
          ;; From a review buffer (e.g. R), stay on its file while it is unstaged.
          (current faltoo-review-source-file)
-         (workspace (faltoo-reset-workspace))
+         (workspace (faltoo-workspace))
          (new-files (faltoo-review--unstaged-files workspace))
          (removed-files (if (equal old-workspace workspace)
                             (cl-set-difference old-files new-files :test #'string=)

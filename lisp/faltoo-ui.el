@@ -3,6 +3,7 @@
 (require 'posframe)
 (require 'markdown-mode)
 (require 'subr-x)
+(require 'faltoo-core)
 
 (declare-function posframe-poshandler-frame-center "posframe")
 (declare-function faltoo-insert-file-reference "faltoo-prompts")
@@ -291,6 +292,7 @@ empty text is refused unless ALLOW-EMPTY."
   (let ((buf (faltoo-popup-buffer "*Faltoo Input*" #'faltoo-input-mode)))
     (with-current-buffer buf
       (setq default-directory workspace
+            faltoo-buffer-workspace workspace
             faltoo-input-on-submit on-submit
             faltoo-input-allow-empty allow-empty)
       (faltoo-compose-insert-title title)

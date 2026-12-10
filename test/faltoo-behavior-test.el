@@ -40,7 +40,7 @@
 
 (defun faltoo-test--with-temp-git-file (lines body &optional filename)
   "Create a temporary Git-backed FILENAME with LINES, then call BODY."
-  (let* ((root (file-name-as-directory (make-temp-file "faltoo-test" t)))
+  (let* ((root (file-name-as-directory (file-truename (make-temp-file "faltoo-test" t))))
          (default-directory root)
          (file (expand-file-name (or filename "sample.py") root)))
     (unwind-protect
@@ -48,7 +48,6 @@
           (make-directory (expand-file-name ".git" root))
           (write-region (string-join lines "\n") nil file nil 'silent)
           (find-file file)
-          (setq faltoo-workspace root)
           (cl-letf (((symbol-function 'magit--insert-diff) #'faltoo-test--insert-diff)
                     ((symbol-function 'magit-bare-repo-p) (lambda () nil))
                     ((symbol-function 'faltoo-test--patch) (lambda (&rest _) "")))
@@ -82,8 +81,8 @@
 
 (defun faltoo-test--with-two-temp-git-files (body)
   "Create two temporary Git-backed files, then call BODY with file/root pairs."
-  (let* ((root-a (file-name-as-directory (make-temp-file "faltoo-root-a" t)))
-         (root-b (file-name-as-directory (make-temp-file "faltoo-root-b" t)))
+  (let* ((root-a (file-name-as-directory (file-truename (make-temp-file "faltoo-root-a" t))))
+         (root-b (file-name-as-directory (file-truename (make-temp-file "faltoo-root-b" t))))
          (file-a (expand-file-name "a.py" root-a))
          (file-b (expand-file-name "b.py" root-b)))
     (unwind-protect
@@ -131,7 +130,7 @@ once or keep its callbacks for later."
 
 (ert-deftest faltoo-workspace-falls-back-to-current-folder-outside-git ()
   "Scenario: Faltoo chat sessions can start from non-Git folders."
-  (let ((root (file-name-as-directory (make-temp-file "faltoo-non-git" t))))
+  (let ((root (file-name-as-directory (file-truename (make-temp-file "faltoo-non-git" t)))))
     (unwind-protect
         (let ((default-directory root)
               (faltoo-last-non-git-workspace-message nil)
@@ -150,7 +149,7 @@ once or keep its callbacks for later."
 
 (ert-deftest faltoo-chat-targets-current-folder-outside-git ()
   "Scenario: Repo transcript opens from a non-Git folder using that folder as workspace."
-  (let ((root (file-name-as-directory (make-temp-file "faltoo-non-git-chat" t)))
+  (let ((root (file-name-as-directory (file-truename (make-temp-file "faltoo-non-git-chat" t))))
         captured-workspace)
     (unwind-protect
         (let ((default-directory root)
@@ -172,7 +171,7 @@ once or keep its callbacks for later."
 
 (ert-deftest faltoo-chat-directory-opens-selected-git-workspace ()
   "Scenario: Directory selection opens its repository transcript without visiting a file."
-  (let* ((root (file-name-as-directory (make-temp-file "faltoo-chat-directory" t)))
+  (let* ((root (file-name-as-directory (file-truename (make-temp-file "faltoo-chat-directory" t))))
          (nested (expand-file-name "src/" root))
          captured-workspace)
     (unwind-protect
@@ -192,7 +191,7 @@ once or keep its callbacks for later."
 
 (ert-deftest faltoo-generic-chat-opens-repo-independent-transcript ()
   "Scenario: Generic chat uses a fixed non-Git workspace instead of the current repo."
-  (let* ((root (file-name-as-directory (make-temp-file "faltoo-generic" t)))
+  (let* ((root (file-name-as-directory (file-truename (make-temp-file "faltoo-generic" t))))
          (workspace (expand-file-name "quick-chat/" root))
          (faltoo-generic-chat-directory workspace)
          captured-workspace)
@@ -214,14 +213,14 @@ once or keep its callbacks for later."
           (should (get-buffer "*Faltoo Chat*"))
           (with-current-buffer "*Faltoo Chat*"
             (should (equal default-directory (file-name-as-directory (file-truename workspace))))
-            (should (equal faltoo-chat-workspace (file-name-as-directory (file-truename workspace))))))
+            (should (equal faltoo-buffer-workspace (file-name-as-directory (file-truename workspace))))))
       (when (get-buffer "*Faltoo Chat*")
         (kill-buffer "*Faltoo Chat*"))
       (delete-directory root t))))
 
 (ert-deftest faltoo-generic-chat-send-targets-generic-workspace ()
   "Scenario: Sending from generic chat routes the request to the generic workspace."
-  (let* ((root (file-name-as-directory (make-temp-file "faltoo-generic" t)))
+  (let* ((root (file-name-as-directory (file-truename (make-temp-file "faltoo-generic" t))))
          (workspace (expand-file-name "quick-chat/" root))
          (faltoo-generic-chat-directory workspace)
          captured)
@@ -251,7 +250,7 @@ once or keep its callbacks for later."
 
 (ert-deftest faltoo-chat-buffer-exposes-workspace-path-to-buffer-annotations ()
   "Scenario: Buffer completion annotations can show transcript workspace paths."
-  (let ((workspace (file-name-as-directory (make-temp-file "faltoo-annotated-workspace" t))))
+  (let ((workspace (file-name-as-directory (file-truename (make-temp-file "faltoo-annotated-workspace" t)))))
     (unwind-protect
         (let ((buf (faltoo-chat-buffer workspace)))
           ;; When a transcript buffer is created.
@@ -496,7 +495,7 @@ once or keep its callbacks for later."
 
 (ert-deftest faltoo-chat-renders-background-notifications-as-distinct-updates ()
   "Scenario: Background notifications have the same concise live and reload rendering."
-  (let* ((root (file-name-as-directory (make-temp-file "faltoo-background" t)))
+  (let* ((root (file-name-as-directory (file-truename (make-temp-file "faltoo-background" t))))
          (notification "# Background update
 
 source: faltoo-emacs:test
@@ -553,10 +552,10 @@ Task completed."
 
 (ert-deftest faltoo-main-prefix-p-pauses-workspace-queue ()
   "Scenario: The main Faltoo prefix pauses the current workspace queue."
-  (let ((root (file-name-as-directory (make-temp-file "faltoo-queue-pause" t)))
+  (let ((root (file-name-as-directory (file-truename (make-temp-file "faltoo-queue-pause" t))))
         (faltoo-queue-paused-workspaces (make-hash-table :test #'equal)))
     (unwind-protect
-        (cl-letf (((symbol-function 'faltoo-active-workspace) (lambda () root)))
+        (cl-letf (((symbol-function 'faltoo-workspace) (lambda () root)))
           (should (eq (lookup-key faltoo-command-map (kbd "p")) #'faltoo-queue-pause))
           (call-interactively (lookup-key faltoo-command-map (kbd "p")))
           (should (faltoo-queue-paused-p root)))
@@ -605,7 +604,7 @@ Task completed."
   "Scenario: On a transcript Agent line, C-c f A opens that sub-agent's conversation."
   (should (eq (keymap-lookup faltoo-command-map "A") #'faltoo-subagent))
   (let (fetched)
-    (cl-letf (((symbol-function 'faltoo-active-workspace) (lambda () "/repo/"))
+    (cl-letf (((symbol-function 'faltoo-workspace) (lambda () "/repo/"))
               ((symbol-function 'faltoo-claude--subagents) (lambda (_workspace) faltoo-test--subagents))
               ((symbol-function 'faltoo-claude--history)
                (lambda (file &rest _)
@@ -636,7 +635,7 @@ Task completed."
 (ert-deftest faltoo-subagent-picks-by-description-with-type-and-time-annotations ()
   "Scenario: Away from an Agent line, sub-agents are picked by description."
   (let (annotations opened)
-    (cl-letf (((symbol-function 'faltoo-active-workspace) (lambda () "/repo/"))
+    (cl-letf (((symbol-function 'faltoo-workspace) (lambda () "/repo/"))
               ((symbol-function 'faltoo-claude--subagents) (lambda (_workspace) faltoo-test--subagents))
               ((symbol-function 'faltoo-claude--history)
                (lambda (file &rest _) (setq opened (string-remove-prefix "agent-" (file-name-base file))) nil))
@@ -717,7 +716,7 @@ Task completed."
 
 (ert-deftest faltoo-insert-prompt-template-pastes-a-saved-prompt ()
   "Scenario: C-c p offers the prompts in `faltoo-prompts-directory' and inserts one."
-  (let ((faltoo-prompts-directory (file-name-as-directory (make-temp-file "faltoo-prompts" t)))
+  (let ((faltoo-prompts-directory (file-name-as-directory (file-truename (make-temp-file "faltoo-prompts" t))))
         labels)
     (unwind-protect
         (with-temp-buffer
@@ -1012,7 +1011,7 @@ Task completed."
 
 (ert-deftest faltoo-chat-reloaded-transcript-matches-live-response-grouping ()
   "Scenario: Reloaded responses group every event like the equivalent live stream."
-  (let* ((workspace (file-name-as-directory (make-temp-file "faltoo-chat-render" t)))
+  (let* ((workspace (file-name-as-directory (file-truename (make-temp-file "faltoo-chat-render" t))))
          live loaded)
     (unwind-protect
         (progn
@@ -1483,7 +1482,7 @@ removed")
 
 (ert-deftest faltoo-generic-chat-comments-use-generic-workspace-queue ()
   "Scenario: Generic chat comments remain attached to the generic chat workspace."
-  (let* ((parent (file-name-as-directory (make-temp-file "faltoo-generic-comments" t)))
+  (let* ((parent (file-name-as-directory (file-truename (make-temp-file "faltoo-generic-comments" t))))
          (workspace (expand-file-name "quick-chat/" parent))
          (faltoo-generic-chat-directory workspace)
          (faltoo-generic-chat-workspace-cache nil)
@@ -1532,8 +1531,8 @@ removed")
 
 (ert-deftest faltoo-submit-review-comments-uses-current-workspace-queue ()
   "Scenario: Submitting comments sends only the current repo's pending comments."
-  (let* ((root-a (file-name-as-directory (make-temp-file "faltoo-comments-a" t)))
-         (root-b (file-name-as-directory (make-temp-file "faltoo-comments-b" t)))
+  (let* ((root-a (file-name-as-directory (file-truename (make-temp-file "faltoo-comments-a" t))))
+         (root-b (file-name-as-directory (file-truename (make-temp-file "faltoo-comments-b" t))))
          (faltoo-comments (make-hash-table :test #'equal))
          submitted)
     (unwind-protect
@@ -2382,7 +2381,7 @@ hello
       (with-temp-buffer
         ;; Given a transcript whose workspace must not be rediscovered.
         (faltoo-chat-mode)
-        (setq-local faltoo-chat-workspace workspace)
+        (setq-local faltoo-buffer-workspace workspace)
         (insert "alpha\nbeta\ncharlie")
         (goto-char 9)
         (when selection
@@ -2390,7 +2389,7 @@ hello
           (goto-char 14)
           (activate-mark))
         (cl-letf (((symbol-function 'faltoo-popup-show) #'ignore)
-                  ((symbol-function 'faltoo-workspace) (lambda () "/tmp/repo/"))
+                  ((symbol-function 'faltoo-git-root) (lambda () "/tmp/repo/"))
                   ((symbol-function 'faltoo-request-message)
                    (lambda (text _popup _done _skip target)
                      (should (equal target workspace))
@@ -2408,7 +2407,7 @@ hello
 
 (ert-deftest faltoo-chat-comment-uses-selected-transcript-lines ()
   "Scenario: Transcript selections can be queued as review comments."
-  (let ((workspace (file-name-as-directory (make-temp-file "faltoo-chat-comment" t)))
+  (let ((workspace (file-name-as-directory (file-truename (make-temp-file "faltoo-chat-comment" t))))
         (faltoo-comments (make-hash-table :test #'equal)))
     (unwind-protect
         (let ((buf (faltoo-chat-render '(((role . "assistant")
@@ -2444,7 +2443,7 @@ hello
 
 (ert-deftest faltoo-submit-review-comments-clears-transcript-comment-overlays ()
   "Scenario: Submitted transcript comments remove their transcript highlights."
-  (let ((workspace (file-name-as-directory (make-temp-file "faltoo-chat-submit-comment" t)))
+  (let ((workspace (file-name-as-directory (file-truename (make-temp-file "faltoo-chat-submit-comment" t))))
         (faltoo-comments (make-hash-table :test #'equal)))
     (unwind-protect
         (let* ((buf (faltoo-chat-render '(((role . "assistant") (text . "answer line"))) workspace))
@@ -2565,7 +2564,7 @@ hello
         (with-temp-buffer
           ;; Given the review command starts from a transcript buffer.
           (faltoo-chat-mode)
-          (cl-letf (((symbol-function 'faltoo-reset-workspace) (lambda () "/repo/"))
+          (cl-letf (((symbol-function (quote faltoo-workspace)) (lambda () "/repo/"))
                     ((symbol-function 'faltoo-review--unstaged-files)
                      (lambda (_workspace) '("/repo/sample.py")))
                     ((symbol-function 'file-truename) #'identity)
@@ -2590,7 +2589,7 @@ hello
   (faltoo-test--with-temp-git-file
    '("one")
    (lambda (file _root)
-     (let ((default-directory (file-name-as-directory (make-temp-file "faltoo-other" t))))
+     (let ((default-directory (file-name-as-directory (file-truename (make-temp-file "faltoo-other" t)))))
        (unwind-protect
            (should (equal (faltoo-review-buffer-name file)
                           "*Faltoo Review: sample.py*"))
@@ -2645,7 +2644,7 @@ unchanged"))
                     ("data.bin" ,(unibyte-string 0 1 2 255 0 1) nil)
                     ("pixel.png" ,(base64-decode-string
                                    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC") t)))
-    (let* ((root (file-name-as-directory (make-temp-file "faltoo-binary" t)))
+    (let* ((root (file-name-as-directory (file-truename (make-temp-file "faltoo-binary" t))))
            (default-directory root)
            (file (expand-file-name name root))
            review)
@@ -2902,7 +2901,7 @@ old three
                      ;; Then saving another comment in the transcript also works.
                      (with-temp-buffer
                        (faltoo-chat-mode)
-                       (setq-local faltoo-chat-workspace root)
+                       (setq-local faltoo-buffer-workspace root)
                        (insert "An answer")
                        (faltoo-comment)
                        (with-current-buffer "*Faltoo Comment*"
@@ -3073,7 +3072,7 @@ old three
          (faltoo-review-workspace "/old/")
          comment-workspaces)
     (unwind-protect
-        (cl-letf (((symbol-function 'faltoo-reset-workspace) (lambda () "/new/"))
+        (cl-letf (((symbol-function (quote faltoo-workspace)) (lambda () "/new/"))
                   ((symbol-function 'faltoo-review--unstaged-files) (lambda (_workspace) (list new-file)))
                   ((symbol-function 'file-truename) #'identity)
                   ((symbol-function 'faltoo-review-buffer-name)
@@ -3102,7 +3101,7 @@ old three
   "Scenario: Starting review again refreshes every loaded buffer in its new review set."
   (let ((review-buffer (get-buffer-create "*Faltoo Review Test*")) refreshed)
     (unwind-protect
-        (cl-letf (((symbol-function 'faltoo-reset-workspace) (lambda () "/repo/"))
+        (cl-letf (((symbol-function (quote faltoo-workspace)) (lambda () "/repo/"))
                   ((symbol-function 'faltoo-review--unstaged-files)
                    (lambda (_workspace) '("/repo/sample.py")))
                   ((symbol-function 'file-truename) #'identity)
@@ -3326,7 +3325,7 @@ old three
 
 (ert-deftest faltoo-quit-guard-detects-queued-messages ()
   "Scenario: Quit guard treats queued messages as unsaved work."
-  (let* ((root (file-name-as-directory (make-temp-file "faltoo-quit-queue" t)))
+  (let* ((root (file-name-as-directory (file-truename (make-temp-file "faltoo-quit-queue" t))))
          (faltoo-queue-paused-workspaces (make-hash-table :test #'equal)))
     (unwind-protect
         (progn
@@ -3394,7 +3393,7 @@ old three
 
 (ert-deftest faltoo-queue-buffer-is-editable-message-storage ()
   "Scenario: A workspace queue is an editable buffer of message pages."
-  (let* ((root (file-name-as-directory (make-temp-file "faltoo-queue" t)))
+  (let* ((root (file-name-as-directory (file-truename (make-temp-file "faltoo-queue" t))))
          (faltoo-queue-paused-workspaces (make-hash-table :test #'equal)))
     (unwind-protect
         (progn
@@ -3498,7 +3497,7 @@ old three
          (faltoo-connectors '(claude agy))
          refreshed)
     (unwind-protect
-        (cl-letf (((symbol-function 'faltoo-active-workspace) (lambda () "/repo-a/"))
+        (cl-letf (((symbol-function 'faltoo-workspace) (lambda () "/repo-a/"))
                   ((symbol-function 'faltoo-chat-refresh) (lambda (workspace) (setq refreshed workspace)))
                   ((symbol-function 'completing-read) (lambda (&rest _) "agy")))
           ;; When choosing agy in one workspace.
@@ -3531,3 +3530,18 @@ old three
          (funcall command)
          (ert-info ((format "%s from line %d" command from))
            (should (= (line-number-at-pos) to))))))))
+
+(ert-deftest faltoo-buffers-keep-their-workspace-inside-another-git-repo ()
+  "Scenario: Generic chat under a Git repo (e.g. ~/.emacs.d) acts on itself, not that repo."
+  (let* ((root (file-name-as-directory (file-truename (make-temp-file "faltoo-generic" t))))
+         (faltoo-generic-chat-directory (expand-file-name "generic/" root))
+         (faltoo-generic-chat-workspace-cache nil))
+    (unwind-protect
+        (progn
+          ;; Given the generic chat directory sits inside a Git repository.
+          (make-directory (expand-file-name ".git" root))
+          (with-current-buffer (faltoo-chat-buffer (faltoo-generic-chat-workspace))
+            ;; Then commands run from its transcript use the generic workspace.
+            (should (equal (faltoo-workspace) (expand-file-name "generic/" root)))
+            (kill-buffer)))
+      (delete-directory root t))))

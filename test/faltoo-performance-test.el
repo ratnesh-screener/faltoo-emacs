@@ -38,7 +38,7 @@
 
 (defun faltoo-perf--with-temp-git-file (line-count body)
   "Create a large temporary Git-backed file, then call BODY."
-  (let* ((root (file-name-as-directory (make-temp-file "faltoo-perf" t)))
+  (let* ((root (file-name-as-directory (file-truename (make-temp-file "faltoo-perf" t))))
          (default-directory root)
          (file (expand-file-name "large.py" root)))
     (unwind-protect
@@ -48,7 +48,6 @@
             (dotimes (index line-count)
               (insert (format "line_%05d = %d\n" index index))))
           (find-file file)
-          (setq faltoo-workspace root)
           (cl-letf (((symbol-function 'magit--insert-diff) #'faltoo-test--insert-diff)
                     ((symbol-function 'magit-bare-repo-p) (lambda () nil))
                     ((symbol-function 'faltoo-test--patch) (lambda (&rest _) "")))

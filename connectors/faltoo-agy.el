@@ -272,13 +272,13 @@ ON-REPLY takes the response, in PROCESS's buffer."
 (defun faltoo-agy-reset ()
   "Start a new agy session for the current workspace."
   (interactive)
-  (faltoo-agy--switch (faltoo-active-workspace) nil)
+  (faltoo-agy--switch (faltoo-workspace) nil)
   (message "agy session reset"))
 
 (defun faltoo-agy-resume ()
   "Resume a picked agy session of the current workspace."
   (interactive)
-  (let* ((workspace (faltoo-active-workspace))
+  (let* ((workspace (faltoo-workspace))
          ;; agy lists every folder's sessions, ignoring the cwd filter.
          (sessions (seq-filter (lambda (session) (equal (file-name-as-directory (file-truename (alist-get 'cwd session)))
                                                         workspace))
@@ -295,7 +295,7 @@ ON-REPLY takes the response, in PROCESS's buffer."
 (defun faltoo-agy-status ()
   "Show the agy session, its options, and its context use."
   (interactive)
-  (with-current-buffer (process-buffer (faltoo-agy--process (faltoo-active-workspace)))
+  (with-current-buffer (process-buffer (faltoo-agy--process (faltoo-workspace)))
     (message "%s" (string-join
                    (append (list (or faltoo-agy--title "Untitled") faltoo-agy--session)
                            (mapcar (lambda (option) (format "%s %s" (alist-get 'id option) (alist-get 'currentValue option)))

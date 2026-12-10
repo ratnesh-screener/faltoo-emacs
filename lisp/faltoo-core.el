@@ -7,9 +7,8 @@
   "Code-first Faltoo integration."
   :group 'tools)
 
-(defvar faltoo-workspace nil
-  "Last Faltoo workspace seen by this Emacs session.
-The active workspace is always recomputed from `default-directory'.")
+(defvar-local faltoo-buffer-workspace nil
+  "The workspace a Faltoo buffer (transcript, queue, popup) belongs to.")
 (defvar faltoo-submitting-workspaces (make-hash-table :test #'equal))
 (defvar faltoo-review-files nil)
 (defvar faltoo-review-workspace nil)
@@ -32,8 +31,9 @@ The active workspace is always recomputed from `default-directory'.")
       workspace)))
 
 (defun faltoo-workspace ()
-  "Return the active Faltoo workspace for `default-directory'."
-  (setq faltoo-workspace (faltoo-git-root)))
+  "Return the current buffer's workspace: a Faltoo buffer's own, else the Git root.
+Always a true directory name, so callers compare and key by it as is."
+  (or faltoo-buffer-workspace (faltoo-git-root)))
 
 (defun faltoo-workspace-submitting-p (&optional workspace)
   "Return non-nil when WORKSPACE has a running Faltoo request."
@@ -50,16 +50,6 @@ The active workspace is always recomputed from `default-directory'.")
     (remhash workspace faltoo-submitting-workspaces))
   ;; The mode line shows which workspaces are answering.
   (force-mode-line-update t))
-
-(defun faltoo-reset-workspace ()
-  "Use the workspace for `default-directory'."
-  (interactive)
-  (setq faltoo-workspace (faltoo-git-root)))
-
-(defun faltoo-active-workspace ()
-  "Return the workspace attached to the current Faltoo buffer or source buffer."
-  (or (and (boundp 'faltoo-chat-workspace) faltoo-chat-workspace)
-      (faltoo-workspace)))
 
 (defun faltoo-relative-file (file)
   "Return FILE relative to the active workspace."
@@ -123,7 +113,6 @@ The result is (BEG END START-LINE END-LINE CODE)."
 (declare-function faltoo-comments-count "faltoo-comments")
 (defvar faltoo-queue-paused-workspaces)
 (defvar faltoo-comments)
-(defvar faltoo-chat-workspace)
 
 (defvar-local faltoo--status-workspace nil
   "This buffer's (DIRECTORY . WORKSPACE), so redisplay need not search the disk.")
@@ -133,7 +122,7 @@ The result is (BEG END START-LINE END-LINE CODE)."
   ;; Mode lines redisplay constantly, so the workspace is cached per
   ;; directory and empty comment and pause tables are not searched.
   (let* ((workspace
-          (or (bound-and-true-p faltoo-chat-workspace)
+          (or faltoo-buffer-workspace
               (cdr (if (equal (car faltoo--status-workspace) default-directory)
                        faltoo--status-workspace
                      (setq faltoo--status-workspace
@@ -160,16 +149,15 @@ The result is (BEG END START-LINE END-LINE CODE)."
 
 (defun faltoo-reload-workspace-buffers (workspace)
   "Reload unmodified file-visiting buffers under WORKSPACE from disk."
-  (let ((root (file-name-as-directory (file-truename workspace))))
-    (dolist (buf (buffer-list))
-      (with-current-buffer buf
-        (when (and buffer-file-name
-                   (file-exists-p buffer-file-name)
-                   (string-prefix-p root (file-truename buffer-file-name))
-                   (not (buffer-modified-p))
-                   (not (verify-visited-file-modtime)))
-          (let ((buffer-read-only nil))
-            (revert-buffer :ignore-auto :noconfirm))))))
+  (dolist (buf (buffer-list))
+    (with-current-buffer buf
+      (when (and buffer-file-name
+                 (file-exists-p buffer-file-name)
+                 (string-prefix-p workspace (file-truename buffer-file-name))
+                 (not (buffer-modified-p))
+                 (not (verify-visited-file-modtime)))
+        (let ((buffer-read-only nil))
+          (revert-buffer :ignore-auto :noconfirm)))))
   (run-hook-with-args 'faltoo-after-reload-workspace-buffers-hook workspace))
 
 ;;; Quit guard

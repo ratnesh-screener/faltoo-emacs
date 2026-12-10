@@ -127,7 +127,7 @@ Binds `root' and `workspace', a repo folder inside it."
                                  `(((type . "user") (message . ((content . ,(concat "Fix   the\nbridge " (make-string 80 ?x)))))))
                                  1)
       (faltoo-claude-test--write (funcall file "empty") '(((type . "custom-title") (customTitle . "No messages"))) 4)
-      (cl-letf (((symbol-function 'faltoo-active-workspace) (lambda () workspace))
+      (cl-letf (((symbol-function 'faltoo-workspace) (lambda () workspace))
                 ((symbol-function 'faltoo-chat-refresh) #'ignore)
                 ((symbol-function 'completing-read)
                  (lambda (_prompt collection &rest _)
@@ -155,7 +155,7 @@ Binds `root' and `workspace', a repo folder inside it."
       (faltoo-claude-test--write (faltoo-claude--session-file workspace id)
                                  `(((type . "user") (message . ((content . ,title))))) age))
     (let (labels annotations)
-      (cl-letf (((symbol-function 'faltoo-active-workspace) (lambda () workspace))
+      (cl-letf (((symbol-function 'faltoo-workspace) (lambda () workspace))
                 ((symbol-function 'faltoo-chat-refresh) #'ignore)
                 ((symbol-function 'completing-read)
                  (lambda (_prompt collection &rest _)
@@ -186,7 +186,7 @@ Binds `root' and `workspace', a repo folder inside it."
                                          (usage . ((input_tokens . 2) (cache_read_input_tokens . 1000)
                                                    (cache_creation_input_tokens . 300) (output_tokens . 50))))))))
     (let (shown)
-      (cl-letf (((symbol-function 'faltoo-active-workspace) (lambda () workspace))
+      (cl-letf (((symbol-function 'faltoo-workspace) (lambda () workspace))
                 ((symbol-function 'faltoo-popup-show) (lambda (buffer &rest _) (setq shown buffer))))
         (faltoo-claude-status))
       (with-current-buffer shown
@@ -533,7 +533,7 @@ Binds `written', a function returning the messages written to it."
 (ert-deftest faltoo-claude-writes-prompts-commands-steers-and-interrupts ()
   "Scenario: Prompts, steers, and cancels go straight to the running Claude."
   (faltoo-claude-test--with-claude "exec cat >/dev/null"
-    (cl-letf (((symbol-function 'faltoo-active-workspace) (lambda () workspace))
+    (cl-letf (((symbol-function 'faltoo-workspace) (lambda () workspace))
               ((symbol-function 'faltoo-popup-read) (lambda (_title _workspace on-submit &rest _)
                                                       (funcall on-submit "use the helper"))))
       ;; When a slash command is sent, steered, then cancelled.
@@ -557,7 +557,7 @@ Binds `written', a function returning the messages written to it."
   (faltoo-claude-test--with-claude "exec cat >/dev/null"
     (let ((process (faltoo-claude--process workspace))
           answer asked)
-      (cl-letf (((symbol-function 'faltoo-active-workspace) (lambda () workspace))
+      (cl-letf (((symbol-function 'faltoo-workspace) (lambda () workspace))
                 ((symbol-function 'yes-or-no-p) (lambda (prompt) (setq asked prompt) answer)))
         ;; Given a background task runs.
         (faltoo-claude-test--feed process '(((type . "system") (subtype . "background_tasks_changed")
@@ -587,7 +587,7 @@ Binds `written', a function returning the messages written to it."
                                      (disabled . t))))
              ("get_settings" (applied (model . "claude-opus-5-5") (effort . "medium")))))
           requests shown pick args)
-      (cl-letf (((symbol-function 'faltoo-active-workspace) (lambda () workspace))
+      (cl-letf (((symbol-function 'faltoo-workspace) (lambda () workspace))
                 ;; Claude answers each control request at once.
                 ((symbol-function 'faltoo-claude--write)
                  (lambda (process message)
@@ -634,7 +634,7 @@ Binds `written', a function returning the messages written to it."
     (faltoo-claude--set-session-id workspace "s1")
     (let ((questions '("How many words?" "Which file?"))
           calls)
-      (cl-letf (((symbol-function 'faltoo-active-workspace) (lambda () workspace))
+      (cl-letf (((symbol-function 'faltoo-workspace) (lambda () workspace))
                 ((symbol-function 'display-buffer) #'ignore)
                 ((symbol-function 'faltoo-popup-read)
                  (lambda (_title _workspace on-submit &rest _) (funcall on-submit (pop questions))))

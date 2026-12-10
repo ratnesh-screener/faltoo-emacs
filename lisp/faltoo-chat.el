@@ -13,7 +13,6 @@
 (defvar-local faltoo-chat-prompt-marker nil)
 (defvar-local faltoo-chat-prompt-heading-marker nil)
 (defvar-local faltoo-chat-stream-heading-marker nil)
-(defvar-local faltoo-chat-workspace nil)
 
 (defcustom faltoo-generic-chat-directory
   (expand-file-name "faltoo-generic-chat/" user-emacs-directory)
@@ -58,26 +57,23 @@
 
 (defun faltoo-generic-chat-workspace-p (workspace)
   "Return non-nil when WORKSPACE is the generic chat workspace."
-  (and faltoo-generic-chat-workspace-cache
-       (equal (file-name-as-directory (expand-file-name workspace))
-              (cdr faltoo-generic-chat-workspace-cache))))
+  (equal workspace (cdr faltoo-generic-chat-workspace-cache)))
 
 (defun faltoo-chat-buffer-name-for (workspace)
   "Return the transcript buffer name for WORKSPACE."
-  (let ((workspace (file-name-as-directory (file-truename workspace))))
-    (if (faltoo-generic-chat-workspace-p workspace)
-        "*Faltoo Chat*"
-      (format "*Faltoo: %s*" (file-name-nondirectory (directory-file-name workspace))))))
+  (if (faltoo-generic-chat-workspace-p workspace)
+      "*Faltoo Chat*"
+    (format "*Faltoo: %s*" (file-name-nondirectory (directory-file-name workspace)))))
 
 (defun faltoo-chat-buffer (&optional workspace)
   "Return the Faltoo chat buffer for WORKSPACE."
-  (let* ((workspace (file-name-as-directory (file-truename (or workspace (faltoo-workspace)))))
+  (let* ((workspace (or workspace (faltoo-workspace)))
          (buf (get-buffer-create (faltoo-chat-buffer-name-for workspace))))
     (with-current-buffer buf
       (unless (derived-mode-p 'faltoo-chat-mode)
         (faltoo-chat-mode))
       (setq default-directory workspace
-            faltoo-chat-workspace workspace)
+            faltoo-buffer-workspace workspace)
       (setq-local list-buffers-directory workspace))
     buf))
 
@@ -234,6 +230,7 @@ Only tagged highlights: comments put their own overlays in transcripts too."
   (with-current-buffer (get-buffer-create name)
     (faltoo-agent-mode)
     (setq default-directory workspace
+          faltoo-buffer-workspace workspace
           faltoo-agent-fetch fetch)
     (faltoo-agent-refresh)
     (pop-to-buffer (current-buffer) #'display-buffer-pop-up-window)))
@@ -241,19 +238,15 @@ Only tagged highlights: comments put their own overlays in transcripts too."
 (defun faltoo-subagent ()
   "Run the workspace connector's /agents command."
   (interactive)
-  (let ((workspace (faltoo-active-workspace)))
+  (let ((workspace (faltoo-workspace)))
     (call-interactively
      (or (cdr (assoc "/agents" (faltoo-connector-commands (faltoo-connector workspace) workspace)))
          (user-error "%s has no sub-agents" (faltoo-connector workspace))))))
 
-(defun faltoo-chat-current-workspace ()
-  "Return the workspace attached to this chat buffer or the current Git repo."
-  (or faltoo-chat-workspace (faltoo-workspace)))
-
 (defun faltoo-chat-refresh (&optional workspace)
   "Refresh the transcript from the workspace's Claude session."
   (interactive)
-  (let ((workspace (or workspace (faltoo-chat-current-workspace))))
+  (let ((workspace (or workspace (faltoo-workspace))))
     (pop-to-buffer (faltoo-chat-render (faltoo-connector-history (faltoo-connector workspace) workspace faltoo-chat-turns)
                                        workspace))))
 
@@ -307,7 +300,7 @@ Only tagged highlights: comments put their own overlays in transcripts too."
         (if arg
             (prefix-numeric-value arg)
           (* 2 faltoo-chat-turns)))
-  (faltoo-chat-refresh (faltoo-chat-current-workspace))
+  (faltoo-chat-refresh (faltoo-workspace))
   (message "Faltoo transcript showing last %s user turn(s)" faltoo-chat-turns))
 
 (defun faltoo-chat--prompt-text ()
@@ -316,7 +309,7 @@ Only tagged highlights: comments put their own overlays in transcripts too."
 (defun faltoo-chat-clear-user-prompt (&optional workspace)
   "Remove WORKSPACE's current editable transcript prompt."
   (when-let ((buffer (get-buffer (faltoo-chat-buffer-name-for
-                                  (or workspace (faltoo-chat-current-workspace))))))
+                                  (or workspace (faltoo-workspace))))))
     (with-current-buffer buffer
       (when (markerp faltoo-chat-prompt-heading-marker)
         (let ((inhibit-read-only t)
@@ -358,7 +351,7 @@ ROLE defaults to a user turn; a tool ROLE quotes TEXT after the last answer."
   (let ((text (faltoo-chat--prompt-text)))
     (when (string-empty-p text)
       (user-error "Prompt is empty"))
-    (faltoo-request-message text nil nil t faltoo-chat-workspace)))
+    (faltoo-request-message text nil nil t (faltoo-workspace))))
 
 (defun faltoo-chat-start-stream (title &optional workspace)
   "Prepare the workspace transcript for a streaming message titled TITLE."

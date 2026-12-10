@@ -8,7 +8,6 @@
 (declare-function faltoo-request-consume-queue "faltoo-request")
 
 (defvar faltoo-queue-paused-workspaces (make-hash-table :test #'equal))
-(defvar-local faltoo-queue-workspace nil)
 (defconst faltoo-queue-separator "\f\n")
 
 (defvar faltoo-queue-mode-map (make-sparse-keymap))
@@ -20,10 +19,10 @@
   (faltoo-ui-enable-pretty-markdown)
   (setq-local header-line-format
               '(:eval (format " Faltoo Queue%s · %d queued"
-                              (if (faltoo-queue-paused-p faltoo-queue-workspace)
+                              (if (faltoo-queue-paused-p faltoo-buffer-workspace)
                                   " [paused]"
                                 "")
-                              (faltoo-queue-count faltoo-queue-workspace))))
+                              (faltoo-queue-count faltoo-buffer-workspace))))
   (add-hook 'kill-buffer-query-functions #'faltoo-queue-confirm-kill nil t))
 
 (defun faltoo-queue-buffer-name-for (workspace)
@@ -34,14 +33,13 @@ asks for it on every redisplay."
 
 (defun faltoo-queue-buffer (&optional workspace)
   "Return the editable queue buffer for WORKSPACE."
-  (let* ((workspace (file-name-as-directory
-                     (file-truename (or workspace (faltoo-active-workspace)))))
+  (let* ((workspace (or workspace (faltoo-workspace)))
          (buffer (get-buffer-create (faltoo-queue-buffer-name-for workspace))))
     (with-current-buffer buffer
       (unless (derived-mode-p 'faltoo-queue-mode)
         (faltoo-queue-mode))
       (setq default-directory workspace
-            faltoo-queue-workspace workspace)
+            faltoo-buffer-workspace workspace)
       (setq-local list-buffers-directory workspace))
     buffer))
 
@@ -49,7 +47,7 @@ asks for it on every redisplay."
   "Return the number of queued messages for WORKSPACE."
   (if-let ((buffer (get-buffer
                     (faltoo-queue-buffer-name-for
-                     (or workspace faltoo-queue-workspace (faltoo-active-workspace))))))
+                     (or workspace (faltoo-workspace))))))
       (with-current-buffer buffer
         (save-excursion
           (goto-char (point-min))
@@ -65,7 +63,7 @@ asks for it on every redisplay."
     (dolist (buffer (buffer-list) count)
       (with-current-buffer buffer
         (when (derived-mode-p 'faltoo-queue-mode)
-          (setq count (+ count (faltoo-queue-count faltoo-queue-workspace))))))))
+          (setq count (+ count (faltoo-queue-count faltoo-buffer-workspace))))))))
 
 (defun faltoo-queue-add (text workspace &optional popup-buffer on-done)
   "Append TEXT to WORKSPACE's editable queue."
@@ -102,32 +100,29 @@ asks for it on every redisplay."
 
 (defun faltoo-queue-paused-p (workspace)
   "Return non-nil when WORKSPACE's queue is paused."
-  (gethash (file-name-as-directory (file-truename workspace))
-           faltoo-queue-paused-workspaces))
+  (gethash workspace faltoo-queue-paused-workspaces))
 
 (defun faltoo-queue-pause (&optional workspace)
   "Pause automatic queue consumption for WORKSPACE."
   (interactive)
-  (puthash (file-name-as-directory
-            (file-truename (or workspace (faltoo-active-workspace))))
-           t faltoo-queue-paused-workspaces)
+  (puthash (or workspace (faltoo-workspace)) t faltoo-queue-paused-workspaces)
   (force-mode-line-update t))
 
 (defun faltoo-queue-resume ()
   "Resume the queue attached to the current buffer."
   (interactive)
-  (remhash faltoo-queue-workspace faltoo-queue-paused-workspaces)
+  (remhash faltoo-buffer-workspace faltoo-queue-paused-workspaces)
   (force-mode-line-update t)
-  (faltoo-request-consume-queue faltoo-queue-workspace))
+  (faltoo-request-consume-queue faltoo-buffer-workspace))
 
 (defun faltoo-queue-open ()
   "Open the current workspace's editable queue."
   (interactive)
-  (pop-to-buffer (faltoo-queue-buffer (faltoo-active-workspace))))
+  (pop-to-buffer (faltoo-queue-buffer (faltoo-workspace))))
 
 (defun faltoo-queue-confirm-kill ()
   "Confirm before discarding queued messages."
-  (or (= (faltoo-queue-count faltoo-queue-workspace) 0)
+  (or (= (faltoo-queue-count faltoo-buffer-workspace) 0)
       (yes-or-no-p "Discard queued Faltoo messages? ")))
 
 (provide 'faltoo-queue)

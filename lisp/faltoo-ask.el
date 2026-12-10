@@ -8,7 +8,6 @@
 (require 'faltoo-request)
 
 (defvar-local faltoo-ask-context nil)
-(defvar-local faltoo-ask-workspace nil)
 (defvar-local faltoo-ask-question-marker nil)
 (defvar-local faltoo-ask-sent nil)
 (defvar-local faltoo-last-response-message nil)
@@ -58,13 +57,13 @@
 (defun faltoo-ask ()
   "Ask Faltoo about active region or current line."
   (interactive)
-  (let* ((workspace (faltoo-active-workspace))
+  (let* ((workspace (faltoo-workspace))
          (context (faltoo-ask--context))
          (buf (faltoo-popup-buffer faltoo-popup-buffer #'faltoo-ask-mode)))
     (with-current-buffer buf
       (setq default-directory workspace
             faltoo-ask-context context
-            faltoo-ask-workspace workspace
+            faltoo-buffer-workspace workspace
             faltoo-ask-sent nil)
       (let ((inhibit-read-only t))
         (erase-buffer)
@@ -122,7 +121,7 @@
        (when (and ok (buffer-live-p buf))
          (with-current-buffer buf
            (faltoo-ask--insert-follow-up))))
-     nil faltoo-ask-workspace)))
+     nil faltoo-buffer-workspace)))
 
 (defun faltoo-last-response-buffer-name (workspace)
   (format "*Faltoo Last Response: %s*"
@@ -134,7 +133,7 @@
       (faltoo-ask-mode))
     (setq default-directory workspace
           faltoo-ask-context nil
-          faltoo-ask-workspace workspace
+          faltoo-buffer-workspace workspace
           faltoo-ask-sent nil
           faltoo-last-response-message message)
     (let ((inhibit-read-only t))

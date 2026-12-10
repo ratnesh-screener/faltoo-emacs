@@ -15,7 +15,6 @@
 (defvar faltoo-comments-buffer-name "*Faltoo Comments*")
 
 (defvar-local faltoo-comment-target nil)
-(defvar-local faltoo-comment-workspace nil)
 (defvar-local faltoo-comment-text-marker nil)
 
 (defvar faltoo-comment-mode-map
@@ -41,20 +40,13 @@
 (define-derived-mode faltoo-comments-summary-mode special-mode "Faltoo-Comments"
   "Mode for pending Faltoo review comments.")
 
-(defun faltoo-comments--workspace (&optional workspace)
-  "Return normalized comment WORKSPACE."
-  (file-name-as-directory
-   (file-truename (or workspace
-                     (and (boundp 'faltoo-chat-workspace) faltoo-chat-workspace)
-                     (faltoo-workspace)))))
-
 (defun faltoo-comments--list (&optional workspace)
   "Return pending comments for WORKSPACE."
-  (gethash (faltoo-comments--workspace workspace) faltoo-comments))
+  (gethash (or workspace (faltoo-workspace)) faltoo-comments))
 
 (defun faltoo-comments--set (comments &optional workspace)
   "Set pending COMMENTS for WORKSPACE."
-  (let ((workspace (faltoo-comments--workspace workspace)))
+  (let ((workspace (or workspace (faltoo-workspace))))
     (if comments
         (puthash workspace comments faltoo-comments)
       (remhash workspace faltoo-comments))))
@@ -158,7 +150,7 @@ Prefer its worktree row: deleted rows above it carry the same line number."
   "Add or edit a pending Faltoo review comment."
   (interactive)
   (let* ((chat (derived-mode-p 'faltoo-chat-mode))
-         (workspace (faltoo-comments--workspace))
+         (workspace (faltoo-workspace))
          (source-buffer (current-buffer))
          (path (if chat (buffer-name) (faltoo-current-file)))
          (file (if chat "Faltoo transcript" (faltoo-relative-file path)))
@@ -186,7 +178,7 @@ Prefer its worktree row: deleted rows above it carry the same line number."
     (with-current-buffer buf
       (setq default-directory workspace
             faltoo-comment-target target
-            faltoo-comment-workspace workspace)
+            faltoo-buffer-workspace workspace)
       (let ((inhibit-read-only t))
         (erase-buffer)
         (faltoo-compose-insert-title (cond (chat "Faltoo Transcript Comment")
@@ -214,7 +206,7 @@ Prefer its worktree row: deleted rows above it carry the same line number."
   (interactive)
   (let* ((comment faltoo-comment-target)
          (text (string-trim (buffer-substring-no-properties faltoo-comment-text-marker (point-max))))
-         (workspace faltoo-comment-workspace)
+         (workspace faltoo-buffer-workspace)
          (comments (faltoo-comments--list workspace)))
     (if (string-empty-p text)
         (progn
@@ -270,11 +262,12 @@ Prefer its worktree row: deleted rows above it carry the same line number."
 
 (defun faltoo-comments-summary-render ()
   "Render pending review comments into `faltoo-comments-buffer-name'."
-  (let ((workspace (faltoo-comments--workspace))
+  (let ((workspace (faltoo-workspace))
         (buf (get-buffer-create faltoo-comments-buffer-name)))
     (with-current-buffer buf
       (faltoo-comments-summary-mode)
-      (setq default-directory workspace)
+      (setq default-directory workspace
+            faltoo-buffer-workspace workspace)
       (let ((inhibit-read-only t))
         (erase-buffer)
         (insert "Pending Faltoo comments\n\n")
@@ -350,7 +343,7 @@ Prefer its worktree row: deleted rows above it carry the same line number."
     (when (overlayp (faltoo-comment-overlay comment))
       (delete-overlay (faltoo-comment-overlay comment)))
     (faltoo-comments--set (delq comment (faltoo-comments--list)))
-    (faltoo-comments-refresh (faltoo-comments--workspace))
+    (faltoo-comments-refresh (faltoo-workspace))
     (message "Faltoo: %d pending comment(s)" (faltoo-comments-count))))
 
 (defun faltoo-comments-summary-delete ()
@@ -362,7 +355,7 @@ Prefer its worktree row: deleted rows above it carry the same line number."
 (defun faltoo-submit-review-comments ()
   "Submit pending review comments as one prompt."
   (interactive)
-  (let* ((workspace (faltoo-comments--workspace))
+  (let* ((workspace (faltoo-workspace))
          ;; Stored newest first; the prompt keeps the order they were written.
          (submitted (reverse (or (faltoo-comments--list workspace)
                                  (user-error "No pending Faltoo comments")))))
