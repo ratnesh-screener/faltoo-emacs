@@ -159,8 +159,8 @@ finish the turn at once or keep its callbacks for later."
     (unwind-protect
         (let ((default-directory root)
               (faltoo-last-non-git-workspace-message nil))
-          (cl-letf (((symbol-function 'faltoo-bridge-messages)
-                     (lambda (_turns workspace)
+          (cl-letf (((symbol-function 'faltoo-connector-history)
+                     (lambda (_connector workspace _turns)
                        (setq captured-workspace workspace)
                        nil))
                     ((symbol-function 'pop-to-buffer) (lambda (buf &rest _args) buf))
@@ -203,8 +203,8 @@ finish the turn at once or keep its callbacks for later."
     (unwind-protect
         (progn
           ;; Given the generic workspace has no Git metadata.
-          (cl-letf (((symbol-function 'faltoo-bridge-messages)
-                     (lambda (_turns workspace)
+          (cl-letf (((symbol-function 'faltoo-connector-history)
+                     (lambda (_connector workspace _turns)
                        (setq captured-workspace workspace)
                        nil))
                     ((symbol-function 'pop-to-buffer) (lambda (buf &rest _args) buf)))
@@ -232,7 +232,7 @@ finish the turn at once or keep its callbacks for later."
     (unwind-protect
         (progn
           ;; Given the generic chat prompt has a quick question.
-          (cl-letf (((symbol-function 'faltoo-bridge-messages) (lambda (&rest _args) nil))
+          (cl-letf (((symbol-function 'faltoo-connector-history) (lambda (&rest _args) nil))
                     ((symbol-function 'pop-to-buffer) (lambda (buf &rest _args) buf)))
             (faltoo-generic-chat))
           (with-current-buffer "*Faltoo Chat*"
@@ -508,16 +508,6 @@ finish the turn at once or keep its callbacks for later."
       (should (equal (nreverse events) expected-events))
       (should (eq outcome expected-ok)))))
 
-(ert-deftest faltoo-bridge-session-switch-restarts-daemon ()
-  "Scenario: /reset and /resume restart the workspace's daemon on the chosen session."
-  (let (stopped)
-    (cl-letf (((symbol-function 'faltoo-bridge-call-json) (lambda (&rest _args) nil))
-              ((symbol-function 'faltoo-bridge-stop-daemon)
-               (lambda (workspace) (push workspace stopped))))
-      (faltoo-bridge-reset-session "/repo/")
-      (faltoo-bridge-resume-session "id" "/repo/"))
-    (should (equal stopped '("/repo/" "/repo/")))))
-
 (ert-deftest faltoo-bridge-daemon-hands-claude-stream-events-to-the-request-layer ()
   "Scenario: Claude's prompt echoes, notifications, and turn starts reach the request layer."
   (let ((process (start-process "faltoo-test-daemon" nil "cat"))
@@ -540,24 +530,6 @@ finish the turn at once or keep its callbacks for later."
                          '(("/repo/" t "submitted") ("/repo/" t "prompt")
                            ("/repo/" t "notification") ("/repo/" t "turn")))))
       (delete-process process))))
-
-(ert-deftest faltoo-bridge-messages-passes-turn-limit-to-bridge ()
-  "Scenario: Transcript history loading asks the bridge for recent user turns."
-  (let ((faltoo-workspace "/tmp/faltoo-test") captured-args)
-    ;; Given bridge JSON calls are observed.
-
-    ;; When fetching the last 25 turns.
-    (cl-letf (((symbol-function 'faltoo-bridge-call-json)
-               (lambda (args &optional _input _workspace)
-                 (setq captured-args args)
-                 '((messages . nil)))))
-      (faltoo-bridge-messages 25))
-
-    ;; Then the bridge receives a turns argument.
-    (should (member "--turns" captured-args))
-    (should (member "25" captured-args))))
-
-;;; Chat specs
 
 (ert-deftest faltoo-chat-opens-editable-user-prompt ()
   "Scenario: Transcript opens with an editable user prompt."
@@ -772,73 +744,6 @@ Task completed."
       (should reset-called)
       (should (string-empty-p (buffer-string))))))
 
-(ert-deftest faltoo-claude-resume-preserves-the-bridge-session-order ()
-  "Scenario: Resume picker preserves the session order the bridge returns."
-  (let (completion-labels resumed-session)
-    ;; Given the bridge already returns sessions in recency order.
-    (cl-letf (((symbol-function 'faltoo-active-workspace) (lambda () "/repo/"))
-              ((symbol-function 'faltoo-bridge-list-sessions)
-               (lambda (_workspace)
-                 '(((id . "latest") (name . "latest - 12 Jun"))
-                   ((id . "middle") (name . "middle - 8 Jun"))
-                   ((id . "older") (name . "older - 1 Jun")))))
-              ((symbol-function 'completing-read)
-               (lambda (_prompt collection &rest _args)
-                 (let* ((metadata (completion-metadata "" collection nil))
-                        (sorter (completion-metadata-get metadata 'display-sort-function)))
-                   (should (eq sorter #'identity))
-                   (setq completion-labels (funcall sorter (all-completions "" collection)))
-                   (car completion-labels))))
-              ((symbol-function 'faltoo-bridge-resume-session)
-               (lambda (session-id _workspace)
-                 (setq resumed-session session-id)
-                 '((session_id . "latest"))))
-              ((symbol-function 'faltoo-chat-refresh) (lambda (&optional _workspace) nil)))
-
-      ;; When opening the resume picker.
-      (faltoo-claude-resume))
-
-    ;; Then Emacs completion keeps that order instead of sorting labels itself.
-    (should (equal completion-labels
-                   '("latest - 12 Jun" "middle - 8 Jun" "older - 1 Jun")))
-    (should (equal resumed-session "latest"))))
-
-(ert-deftest faltoo-claude-resume-annotates-claude-sessions-with-time-and-id ()
-  "Scenario: Claude session titles stay clean; time and id are completion annotations."
-  (let (labels annotations resumed-session)
-    ;; Given two Claude sessions share a title.
-    (cl-letf (((symbol-function 'faltoo-active-workspace) (lambda () "/repo/"))
-              ((symbol-function 'faltoo-bridge-list-sessions)
-               (lambda (_workspace)
-                 '(((id . "aaaaaaaa-1111") (name . "Bridge fix") (modified . "5 Oct 13:58"))
-                   ((id . "bbbbbbbb-2222") (name . "Review") (modified . "4 Oct 09:10"))
-                   ((id . "cccccccc-3333") (name . "Bridge fix") (modified . "1 Oct 18:00")))))
-              ((symbol-function 'completing-read)
-               (lambda (_prompt collection &rest _args)
-                 (let ((annotate (completion-metadata-get
-                                  (completion-metadata "" collection nil)
-                                  'annotation-function)))
-                   (setq labels (all-completions "" collection)
-                         annotations (mapcar (lambda (label)
-                                               (substring-no-properties (funcall annotate label)))
-                                             labels))
-                   (nth 2 labels))))
-              ((symbol-function 'faltoo-bridge-resume-session)
-               (lambda (session-id _workspace)
-                 (setq resumed-session session-id)
-                 `((session_id . ,session-id))))
-              ((symbol-function 'faltoo-chat-refresh) (lambda (&optional _workspace) nil)))
-
-      ;; When picking the older duplicate.
-      (faltoo-claude-resume))
-
-    ;; Then only duplicates carry an id in the label, and the right session resumes.
-    (should (equal labels '("Bridge fix" "Review" "Bridge fix · cccccccc")))
-    (should (equal annotations '("  5 Oct 13:58 · aaaaaaaa"
-                                 "  4 Oct 09:10 · bbbbbbbb"
-                                 "  1 Oct 18:00 · cccccccc")))
-    (should (equal resumed-session "cccccccc-3333"))))
-
 (defconst faltoo-test--subagents
   '(((id . "a1") (description . "Count entries") (agent_type . "general-purpose")
      (model . "claude-haiku-4-5") (modified . "5 Oct 14:00"))
@@ -849,10 +754,10 @@ Task completed."
   (should (eq (keymap-lookup faltoo-command-map "A") #'faltoo-subagent))
   (let (fetched)
     (cl-letf (((symbol-function 'faltoo-active-workspace) (lambda () "/repo/"))
-              ((symbol-function 'faltoo-bridge-subagents) (lambda (_workspace) faltoo-test--subagents))
-              ((symbol-function 'faltoo-bridge-subagent-messages)
-               (lambda (id _workspace)
-                 (push id fetched)
+              ((symbol-function 'faltoo-claude--subagents) (lambda (_workspace) faltoo-test--subagents))
+              ((symbol-function 'faltoo-claude--history)
+               (lambda (file &rest _)
+                 (push (string-remove-prefix "agent-" (file-name-base file)) fetched)
                  '(((role . "user") (text . "Run ls /"))
                    ((role . "tool") (text . "Bash: List root"))
                    ((role . "assistant") (text . "17")))))
@@ -880,9 +785,9 @@ Task completed."
   "Scenario: Away from an Agent line, sub-agents are picked by description."
   (let (annotations opened)
     (cl-letf (((symbol-function 'faltoo-active-workspace) (lambda () "/repo/"))
-              ((symbol-function 'faltoo-bridge-subagents) (lambda (_workspace) faltoo-test--subagents))
-              ((symbol-function 'faltoo-bridge-subagent-messages)
-               (lambda (id _workspace) (setq opened id) nil))
+              ((symbol-function 'faltoo-claude--subagents) (lambda (_workspace) faltoo-test--subagents))
+              ((symbol-function 'faltoo-claude--history)
+               (lambda (file &rest _) (setq opened (string-remove-prefix "agent-" (file-name-base file))) nil))
               ((symbol-function 'completing-read)
                (lambda (_prompt collection &rest _args)
                  (let ((annotate (completion-metadata-get (completion-metadata "" collection nil)
@@ -1003,29 +908,6 @@ Task completed."
     (dolist (process (process-list))
       (when (string-prefix-p "faltoo-test-btw" (process-name process))
         (delete-process process)))))
-
-(ert-deftest faltoo-claude-status-shows-pretty-popup ()
-  "Scenario: The /status command renders Faltoo status in a popup."
-  (let (shown-buffer)
-    ;; Given the bridge returns status text.
-    (cl-letf (((symbol-function 'faltoo-workspace) (lambda () "/repo"))
-              ((symbol-function 'faltoo-bridge-status)
-               (lambda (_workspace)
-                 '((workspace . "/repo")
-                   (text . "Session\n• session_id=\"abc\"\n\nSession usage\n• last_usage={\"input_tokens\":1}"))))
-              ((symbol-function 'faltoo-popup-show)
-               (lambda (buffer &rest _args) (setq shown-buffer buffer))))
-
-      ;; When running the status command.
-      (faltoo-claude-status))
-
-    ;; Then the temporary popup contains Markdown sections and bullets.
-    (with-current-buffer shown-buffer
-      (should (string-match-p "# Faltoo Status" (buffer-string)))
-      (should (string-match-p "## Session" (buffer-string)))
-      (should (string-match-p "- session_id=\"abc\"" (buffer-string)))
-      (should (string-match-p "```json" (buffer-string)))
-      (should (string-match-p "\"input_tokens\": 1" (buffer-string))))))
 
 (ert-deftest faltoo-paste-image-inserts-a-path-claude-can-read ()
   "Scenario: A clipboard image is saved to a file and its path inserted."
@@ -1194,8 +1076,8 @@ Task completed."
     ;; Given a transcript turn limit is configured.
 
     ;; When refreshing the transcript.
-    (cl-letf (((symbol-function 'faltoo-bridge-messages)
-               (lambda (&optional turns _workspace)
+    (cl-letf (((symbol-function 'faltoo-connector-history)
+               (lambda (_connector _workspace turns)
                  (setq captured-turns turns)
                  nil))
               ((symbol-function 'pop-to-buffer) (lambda (&rest _args) nil)))
@@ -1208,8 +1090,8 @@ Task completed."
   "Scenario: Loading more doubles the visible turns, or uses an exact prefix count."
   (pcase-dolist (`(,arg ,expected) '((nil 20) (50 50)))
     (let ((faltoo-chat-turns 10) captured-turns)
-      (cl-letf (((symbol-function 'faltoo-bridge-messages)
-                 (lambda (&optional turns _workspace) (setq captured-turns turns) nil))
+      (cl-letf (((symbol-function 'faltoo-connector-history)
+                 (lambda (_connector _workspace turns) (setq captured-turns turns) nil))
                 ((symbol-function 'pop-to-buffer) #'ignore))
         (faltoo-chat-load-more arg))
       (should (= faltoo-chat-turns expected))
@@ -1425,7 +1307,7 @@ Task completed."
   (faltoo-chat-append-stream "streamed answer")
 
   ;; When the stream finishes.
-  (cl-letf (((symbol-function 'faltoo-bridge-messages)
+  (cl-letf (((symbol-function 'faltoo-connector-history)
              (lambda (&rest _args)
                (error "Transcript should not refresh after streaming"))))
     (faltoo-chat-finish-stream))
@@ -1723,8 +1605,8 @@ removed")
                     (funcall on-event '((classes . "answer") (text . "hello from assistant")))
                     (funcall on-event '((classes . "done") (text . "Assistant response saved.")))
                     (funcall on-done t))))
-                 ((symbol-function 'faltoo-bridge-messages)
-                  (lambda (&optional _turns _workspace) '(((role . "assistant") (text . "hello from assistant")))))
+                 ((symbol-function 'faltoo-connector-history)
+                  (lambda (&rest _args) '(((role . "assistant") (text . "hello from assistant")))))
                  ((symbol-function 'ding) (lambda (&rest _args) nil)))
          (faltoo-request-message "question" popup))
 

@@ -49,36 +49,6 @@ EVENT confirms a sent prompt, echoes it, notifies, or starts a turn.")
 ;; Bridge processes start in the plugin folder: a pyenv shim picks its Python
 ;; from the current directory, and a project's own version could be too old.
 
-(defun faltoo-bridge-call-raw (args &optional input)
-  "Run bridge ARGS synchronously with INPUT and return stdout."
-  (let* ((default-directory faltoo-bridge-root)
-         (cmd (faltoo-bridge--command args))
-         (stdin-file (when input (make-temp-file "faltoo-stdin")))
-         (stderr-file (make-temp-file "faltoo-stderr")))
-    (unwind-protect
-        (progn
-          (when stdin-file (write-region input nil stdin-file nil 'silent))
-          (with-temp-buffer
-            (let ((code (apply #'process-file (car cmd) stdin-file (list t stderr-file) nil (cdr cmd))))
-              (unless (zerop code)
-                (let ((err (with-temp-buffer
-                             (insert-file-contents stderr-file)
-                             (string-trim (buffer-string)))))
-                  (user-error "%s" (if (string-empty-p err) "Faltoo bridge failed" err)))))
-            (buffer-string)))
-      (when stdin-file (delete-file stdin-file))
-      (delete-file stderr-file))))
-
-(defun faltoo-bridge-call-json (args &optional input)
-  "Run bridge ARGS and parse JSON output."
-  (json-parse-string (faltoo-bridge-call-raw args input)
-                     :object-type 'alist :array-type 'list))
-
-(defun faltoo-bridge-call (command workspace &optional payload)
-  "Run bridge COMMAND for WORKSPACE with PAYLOAD on stdin; return its JSON reply."
-  (faltoo-bridge-call-json (list command "--workspace" workspace)
-                           (and payload (json-serialize payload))))
-
 (defun faltoo-bridge--stderr-pipe (name)
   "Return a pipe collecting a process's stderr in its own buffer.
 Its sentinel stays silent; the default one appends \"Process ... finished\"
@@ -252,45 +222,6 @@ Killing the daemon would also kill Claude's background tasks."
     (process-send-string proc (json-serialize `((question . ,question))))
     (process-send-eof proc)
     proc))
-
-(defun faltoo-bridge-messages (&optional turns workspace)
-  (let ((workspace (or workspace (faltoo-workspace))))
-    (alist-get 'messages
-               (faltoo-bridge-call-json
-                (append (list "messages" "--workspace" workspace "--limit" "2000")
-                        (and turns (list "--turns" (number-to-string turns))))))))
-
-(defun faltoo-bridge-reset-session (workspace)
-  "Start a fresh session for WORKSPACE and return session info.
-The daemon stops so the next message starts the new session."
-  (faltoo-bridge-stop-daemon workspace)
-  (faltoo-bridge-call "reset-session" workspace))
-
-(defun faltoo-bridge-name-session (name workspace)
-  "Rename WORKSPACE's current session to NAME and return session info."
-  (faltoo-bridge-call "name-session" workspace `((name . ,name))))
-
-(defun faltoo-bridge-list-sessions (workspace)
-  "Return WORKSPACE's sessions."
-  (alist-get 'sessions (faltoo-bridge-call "list-sessions" workspace)))
-
-(defun faltoo-bridge-resume-session (session-id workspace)
-  "Resume SESSION-ID for WORKSPACE and return session info.
-The daemon stops so the next message resumes that session."
-  (faltoo-bridge-stop-daemon workspace)
-  (faltoo-bridge-call "resume-session" workspace `((session_id . ,session-id))))
-
-(defun faltoo-bridge-status (workspace)
-  "Return Faltoo status for WORKSPACE."
-  (faltoo-bridge-call "status" workspace))
-
-(defun faltoo-bridge-subagents (workspace)
-  "Return the sub-agents of WORKSPACE's current session, newest first."
-  (alist-get 'agents (faltoo-bridge-call "subagents" workspace)))
-
-(defun faltoo-bridge-subagent-messages (agent-id workspace)
-  "Return sub-agent AGENT-ID's history messages in WORKSPACE."
-  (alist-get 'messages (faltoo-bridge-call "subagent-messages" workspace `((agent_id . ,agent-id)))))
 
 (provide 'faltoo-bridge)
 ;;; faltoo-bridge.el ends here

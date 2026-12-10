@@ -20,21 +20,8 @@ def _workspace(workspace: Path) -> Path:
     return workspace.expanduser().resolve()
 
 
-def _stdin_payload() -> dict[str, Any]:
-    payload = json.loads(sys.stdin.read() or "{}")
-    return payload if isinstance(payload, dict) else {}
-
-
 def _emit_payload(payload: dict[str, Any]) -> None:
     print(json.dumps(payload, ensure_ascii=False), flush=True)
-
-
-def _last_user_turns(messages: list[dict[str, str]], turns: int | None) -> list[dict[str, str]]:
-    """Return MESSAGES from the TURNS-th last user message on, or all of them."""
-    if turns is None:
-        return messages
-    users = [index for index, message in enumerate(messages) if message["role"] == "user"]
-    return messages[users[-turns]:] if len(users) >= turns else messages
 
 
 CLAUDE_HOME = Path(os.environ.get("CLAUDE_CONFIG_DIR", "~/.claude")).expanduser()
@@ -141,10 +128,6 @@ def _notice(text: str) -> str:
     """Return the summary of a <task-notification>, or the generic notice."""
     summary = re.search(r"<summary>(.*?)</summary>", text, re.S)
     return summary.group(1) if summary else BACKGROUND_NOTICE
-
-
-def _modified(path: Path) -> str:
-    return datetime.fromtimestamp(path.stat().st_mtime).strftime("%-d %b %H:%M")
 
 
 def _background_text(summary: str) -> str:
@@ -515,231 +498,12 @@ def _content_text(content: Any) -> str:
     return "\n".join(block["text"] for block in content if block.get("type") == "text")
 
 
-def _history(path: Path, workspace: Path, sidechain: bool = False) -> list[dict[str, str]]:
-    """Render a Claude session file the way the live stream renders it.
-    SIDECHAIN selects a sub-agent's records instead of the main conversation's."""
-    messages: list[dict[str, str]] = []
-    if not path.exists():
-        return messages
-    with path.open(encoding="utf-8") as handle:
-        for line in handle:
-            item = json.loads(line)
-            attachment = item.get("attachment") or {}
-            if item.get("subtype") == "local_command":
-                # A typed command's output, answered live by a synthetic message.
-                if output := LOCAL_COMMAND_OUTPUT.fullmatch(item["content"].strip()):
-                    messages.append({"role": "assistant", "class": "answer", "text": output.group(1).strip()})
-                continue
-            if item.get("subtype") == "compact_boundary":
-                meta = item.get("compactMetadata") or {}
-                messages.append({"role": "tool", "class": "tool", "text": _compaction_text(
-                    meta.get("trigger"), meta.get("preTokens", 0), meta.get("postTokens", 0))})
-                continue
-            if attachment.get("commandMode") == "prompt":
-                # A steer Claude took mid-turn, shown inline live.
-                messages.append({"role": "tool", "class": "tool", "text": f"Steer: {attachment['prompt']}"})
-                continue
-            if attachment.get("commandMode") == "task-notification":
-                # A notification Claude folded into a running turn, shown inline live.
-                messages.append({"role": "tool", "class": "tool", "text": _notice(attachment["prompt"])})
-                continue
-            if (
-                item.get("type") not in {"user", "assistant"}
-                or bool(item.get("isSidechain")) != sidechain
-                or item.get("isMeta")
-                # The compaction line stands in for its long summary.
-                or item.get("isCompactSummary")
-            ):
-                continue
-            content = item["message"]["content"]
-            if item["type"] == "user":
-                text = _content_text(content).strip()
-                if output := LOCAL_COMMAND_OUTPUT.fullmatch(text):
-                    messages.append({"role": "tool", "class": "tool", "text": output.group(1).strip()})
-                    continue
-                # A typed slash command is stored as tags; a prompt merely quoting them is not.
-                if text.startswith("<command-") and (name := COMMAND_NAME.search(text)):
-                    args = COMMAND_ARGS.search(text)
-                    text = f"{name.group(1)} {args.group(1) if args else ''}".strip()
-                if (item.get("origin") or {}).get("kind") == "task-notification":
-                    text = _background_text(_notice(text))
-                elif not text or text.startswith("[Request interrupted"):
-                    continue
-                messages.append({"role": "user", "class": "user", "text": text})
-                continue
-            for block in content:
-                if block.get("type") == "text" and block["text"].strip():
-                    messages.append({"role": "assistant", "class": "answer", "text": block["text"].strip()})
-                elif block.get("type") == "tool_use":
-                    messages.append({"role": "tool", "class": "tool", "text": _tool_summary(block, workspace)})
-    return messages
-
-
-def messages(workspace: Path, limit: int, turns: int | None) -> int:
-    workspace = _workspace(workspace)
-    history = _history(_session_path(workspace, _session_id(workspace)), workspace)[-limit:]
-    print(json.dumps({"messages": _last_user_turns(history, turns)}, ensure_ascii=False))
-    return 0
-
-
-def _subagent_dir(workspace: Path) -> Path:
-    return _session_path(workspace, _session_id(workspace)).with_suffix("") / "subagents"
-
-
-def subagents(workspace: Path) -> int:
-    workspace = _workspace(workspace)
-    transcripts = [
-        meta.with_name(meta.name.removesuffix(".meta.json") + ".jsonl")
-        for meta in _subagent_dir(workspace).glob("agent-*.meta.json")
-    ]
-    agents = []
-    for path in sorted((path for path in transcripts if path.exists()), key=lambda path: path.stat().st_mtime, reverse=True):
-        meta = json.loads(path.with_suffix(".meta.json").read_text(encoding="utf-8"))
-        model = ""
-        with path.open(encoding="utf-8") as handle:
-            for line in handle:
-                # Replies record the model that answered, confirming any model the parent asked for.
-                if '"assistant"' in line:
-                    model = json.loads(line).get("message", {}).get("model", model)
-        agents.append(
-            {
-                "id": path.stem.removeprefix("agent-"),
-                "description": meta.get("description") or path.stem,
-                "agent_type": meta.get("agentType", ""),
-                "model": model,
-                "modified": _modified(path),
-            }
-        )
-    print(json.dumps({"agents": agents}, ensure_ascii=False))
-    return 0
-
-
-def subagent_messages(workspace: Path, agent_id: str) -> int:
-    workspace = _workspace(workspace)
-    history = _history(_subagent_dir(workspace) / f"agent-{agent_id}.jsonl", workspace, sidechain=True)
-    print(json.dumps({"messages": history}, ensure_ascii=False))
-    return 0
-
-
-def _session_payload(workspace: Path, session_id: str) -> dict[str, str]:
-    return {
-        "session_id": session_id,
-        "chat_key": str(workspace),
-        "workspace": str(workspace),
-        "messages_path": str(_session_path(workspace, session_id)),
-    }
-
-
-def _session_title(path: Path) -> str | None:
-    """Return a session's resume title, or None when it has no messages yet."""
-    custom = ai = prompt = None
-    with path.open(encoding="utf-8") as handle:
-        for line in handle:
-            # Parse only the few records a label needs; tool results make files large.
-            if '-title"' in line:
-                item = json.loads(line)
-                custom = item.get("customTitle", custom)
-                ai = item.get("aiTitle", ai)
-            elif prompt is None and '"user"' in line:
-                item = json.loads(line)
-                if item.get("type") == "user" and not item.get("isMeta"):
-                    prompt = _content_text(item["message"]["content"]).strip() or None
-    if prompt is None:
-        return None
-    return " ".join((custom or ai or prompt).split())[:60]
-
-
-def sessions_list(workspace: Path) -> int:
-    workspace = _workspace(workspace)
-    paths = sorted(_project_dir(workspace).glob("*.jsonl"), key=lambda path: path.stat().st_mtime, reverse=True)
-    sessions = [
-        {
-            "id": path.stem,
-            "name": title,
-            "modified": _modified(path),
-        }
-        for path in paths
-        if (title := _session_title(path)) is not None
-    ]
-    print(json.dumps({"sessions": sessions}, ensure_ascii=False))
-    return 0
-
-
-def reset_session(workspace: Path) -> int:
-    return resume_session(workspace, str(uuid4()))
-
-
-def resume_session(workspace: Path, session_id: str) -> int:
-    workspace = _workspace(workspace)
-    _set_session_id(workspace, session_id)
-    print(json.dumps(_session_payload(workspace, session_id), ensure_ascii=False))
-    return 0
-
-
-def name_session(workspace: Path, name: str) -> int:
-    workspace = _workspace(workspace)
-    session_id = _session_id(workspace)
-    path = _session_path(workspace, session_id)
-    # Claude can neither resume nor reuse the id of a file without messages.
-    if not path.exists():
-        print("Send a message before naming this session.", file=sys.stderr)
-        return 1
-    with path.open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps({"type": "custom-title", "customTitle": name, "sessionId": session_id}) + "\n")
-    print(json.dumps(_session_payload(workspace, session_id), ensure_ascii=False))
-    return 0
-
-
-def session_status(workspace: Path) -> int:
-    workspace = _workspace(workspace)
-    session_id = _session_id(workspace)
-    path = _session_path(workspace, session_id)
-    assistant = None
-    if path.exists():
-        with path.open(encoding="utf-8") as handle:
-            for line in handle:
-                # Keep the raw line; only the last one needs parsing.
-                if '"type":"assistant"' in line:
-                    assistant = line
-    lines = [
-        "Session",
-        f"• session_id={session_id}",
-        f"• name={(path.exists() and _session_title(path)) or ''}",
-        f"• workspace={workspace}",
-        f"• messages_path={path}",
-        "Session usage",
-    ]
-    if assistant:
-        message = json.loads(assistant)["message"]
-        usage = message["usage"]
-        context = sum(usage.get(key, 0) for key in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
-        lines += [
-            f"• model={message['model']}",
-            f"• context_tokens={context:,}",
-            "• last_usage=" + json.dumps(usage),
-        ]
-    payload = _session_payload(workspace, session_id)
-    payload["text"] = "\n".join(lines)
-    print(json.dumps(payload, ensure_ascii=False))
-    return 0
-
-
 COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
-    "messages": lambda args: messages(args.workspace, args.limit, args.turns),
-    "reset-session": lambda args: reset_session(args.workspace),
-    "name-session": lambda args: name_session(args.workspace, str(_stdin_payload().get("name") or "")),
-    "list-sessions": lambda args: sessions_list(args.workspace),
-    "resume-session": lambda args: resume_session(
-        args.workspace, str(_stdin_payload().get("session_id") or "")
-    ),
-    "status": lambda args: session_status(args.workspace),
-    "subagents": lambda args: subagents(args.workspace),
-    "subagent-messages": lambda args: subagent_messages(args.workspace, str(_stdin_payload()["agent_id"])),
     "daemon": lambda args: asyncio.run(
         daemon(args.workspace, args.claude, args.idle_seconds,
                [int(level) for level in args.context_warnings.split(",") if level])
     ),
-    "btw": lambda args: asyncio.run(btw(args.workspace, args.claude, str(_stdin_payload()["question"]))),
+    "btw": lambda args: asyncio.run(btw(args.workspace, args.claude, str(json.loads(sys.stdin.read())["question"]))),
 }
 
 
@@ -747,8 +511,6 @@ def main() -> int:
     parser = argparse.ArgumentParser(prog="claude_bridge")
     parser.add_argument("command", choices=sorted(COMMANDS))
     parser.add_argument("--workspace", type=Path, default=Path.cwd())
-    parser.add_argument("--limit", type=int, default=100)
-    parser.add_argument("--turns", type=int)
     parser.add_argument("--claude", default="claude")
     parser.add_argument("--idle-seconds", type=float, default=1800)
     parser.add_argument("--context-warnings", default="")

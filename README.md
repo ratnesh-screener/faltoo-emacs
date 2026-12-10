@@ -111,6 +111,7 @@ Use `C-c /` for `/reset`, `/resume`, `/name`, `/status`, `/steer`, `/btw`, `/com
 emacs -Q --batch -l test/faltoo-behavior-test.el -f ert-run-tests-batch-and-exit
 emacs -Q --batch -l test/faltoo-performance-test.el -f ert-run-tests-batch-and-exit
 emacs -Q --batch -l test/faltoo-review-git-test.el -f ert-run-tests-batch-and-exit
+emacs -Q --batch -l test/faltoo-claude-test.el -f ert-run-tests-batch-and-exit
 python3 test/faltoo-bridge-behavior-test.py
 emacs -Q --batch -l test/load-smoke.el
 emacs -Q --batch -l test/byte-compile-smoke.el
