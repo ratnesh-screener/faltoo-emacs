@@ -195,7 +195,10 @@ When PRESERVE-READER-POSITION is non-nil, keep existing window scroll and point.
         (pcase-let ((`(,window ,point ,start) state))
           (when (window-live-p window)
             (set-window-point window point)
-            (set-window-start window start)))))))
+            ;; Not forced: text appended in the same command as a submit sees
+            ;; the start from before it, and forcing that start makes
+            ;; redisplay pull point back into the old view.
+            (set-window-start window start t)))))))
 
 (defun faltoo-ui-highlight (start end face)
   "Highlight START..END with FACE, tagged so its buffer can clear them."
