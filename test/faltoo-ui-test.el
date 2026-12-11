@@ -44,17 +44,27 @@
       (with-current-buffer buf
         (should (derived-mode-p 'markdown-mode))
         (should markdown-hide-markup)
-        (should (memq 'markdown-markup buffer-invisibility-spec))
+        (should markdown-hide-urls)
         (should markdown-fontify-code-blocks-natively)
         (should markdown-fontify-whole-heading-line)
         (should markdown-header-scaling)
         (let ((inhibit-read-only t))
           (erase-buffer)
-          (insert "See [faltoo-ui.el](file:///tmp/faltoo-ui.el#L1) here."))
+          (insert "See [faltoo-ui.el](file:///tmp/faltoo-ui.el#L1), **bold**, `code`.\n\n```elisp\n(setq x 1)\n```\n"))
         (font-lock-mode 1)
         (font-lock-ensure)
-        (should (invisible-p (save-excursion (goto-char (point-min)) (search-forward "file://") (match-beginning 0))))
-        (should-not (invisible-p (save-excursion (goto-char (point-min)) (search-forward "faltoo-ui.el") (match-beginning 0))))))))
+        (cl-flet ((shown (text) (save-excursion
+                                  (goto-char (point-min))
+                                  (search-forward text)
+                                  (let ((start (match-beginning 0)))
+                                    (and (not (invisible-p start)) (not (get-text-property start 'composition)))))))
+          ;; A link's long target folds into one character; its text stays.
+          (should-not (shown "file://"))
+          (should (shown "faltoo-ui.el"))
+          ;; Other markup stays as written: fences, backticks, emphasis.
+          (should (shown "```elisp"))
+          (should (shown "`code`"))
+          (should (shown "**bold**")))))))
 
 (ert-deftest faltoo-markdown-modes-remap-heading-and-quote-faces-without-resizing-text ()
   "Scenario: Pretty Markdown keeps heading sizes from fighting the user's theme."

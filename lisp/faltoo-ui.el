@@ -83,8 +83,10 @@
 (defun faltoo-ui-enable-pretty-markdown ()
   "Use Markdown mode as a lightweight rendered view while keeping text editable."
   (setq-local markdown-hide-markup t)
-  ;; `markdown-mode' checks `markdown-hide-markup' before derived modes run.
-  (add-to-invisibility-spec 'markdown-markup)
+  ;; Fold long link targets, e.g. file:// URLs, into one character. Only
+  ;; that: markup hiding stays off in effect, as markdown-mode enables it
+  ;; before our modes set it, so fences, backticks, and emphasis show.
+  (setq-local markdown-hide-urls t)
   (setq-local markdown-fontify-code-blocks-natively t)
   (setq-local markdown-fontify-whole-heading-line t)
   (setq-local markdown-header-scaling t)
