@@ -11,21 +11,27 @@
     (should (eq (lookup-key map (kbd "C-c p")) #'faltoo-insert-prompt-template))))
 
 (ert-deftest faltoo-run-session-command-runs-built-in-command ()
-  "Scenario: C-c / runs a command the workspace's connector offers."
+  "Scenario: C-c / lists command names, described in annotations, and runs the one picked."
   (with-temp-buffer
-    (let (reset-called)
+    (let (reset-called labels annotation)
       ;; Given the connector offers /reset.
       (cl-letf (((symbol-function 'completing-read)
                  (lambda (_prompt collection &rest _)
-                   (seq-find (lambda (label) (string-prefix-p "/reset" label))
-                             (all-completions "" collection))))
+                   (setq labels (all-completions "" collection)
+                         annotation (funcall (completion-metadata-get (completion-metadata "" collection nil)
+                                                                      'annotation-function)
+                                             "/reset"))
+                   "/reset"))
                 ((symbol-function 'faltoo-claude-reset)
-                 (lambda () (interactive) (setq reset-called t))))
+                 (lambda () "Start a fresh session.\nMore detail." (interactive) (setq reset-called t))))
 
         ;; When choosing /reset from the command picker.
         (faltoo-run-session-command))
 
-      ;; Then no prompt text is inserted; the command executes directly.
+      ;; Then only names are matched; the description is an annotation.
+      (should (member "/reset" labels))
+      (should (equal (substring-no-properties annotation) "  Start a fresh session."))
+      ;; And no prompt text is inserted; the command executes directly.
       (should reset-called)
       (should (string-empty-p (buffer-string))))))
 

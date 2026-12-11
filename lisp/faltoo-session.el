@@ -59,9 +59,10 @@ ANNOTATION returns an item's completion annotation. A repeated label gets
      (cdr (faltoo-session-pick
            "Command: " (or (faltoo-connector-commands (faltoo-connector workspace) workspace)
                            (user-error "%s has no commands" (faltoo-connector workspace)))
+           #'car
+           ;; Described in the annotation, so typing matches names only.
            (lambda (command)
-             (format "%s — %s" (car command)
-                     (car (split-string (or (documentation (cdr command)) "") "\n"))))
+             (concat "  " (car (split-string (or (documentation (cdr command)) "") "\n"))))
            #'ignore)))))
 
 ;; Keys for commands each connector implements its own way.
