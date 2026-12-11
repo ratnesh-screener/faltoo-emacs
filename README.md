@@ -82,7 +82,7 @@ In review buffers, single keys:
 | `S` / `U` | Stage / unstage the file |
 | `r` / `R` | Refresh this file / re-read the unstaged set |
 | `o` | Cycle full, removed-only, added-only |
-| `w` | Turn the marks on changed words on or off |
+| `w` | Mark the words changed within lines, or stop |
 | `a` / `l` | Ask / last response |
 | `c` / `C` | Comment on lines / on the file |
 | `m` / `d` | Comment list / delete comment |
@@ -104,7 +104,7 @@ In review buffers, single keys:
 
 `C-c f u` opens each unstaged file as a read-only, full-file buffer with
 removed lines inline: green and red backgrounds for changes, muted blue for
-staged ones. In a rewritten line, the words that changed are marked too. `s` and `u` act on the change block at point, or exactly the
+staged ones. `w` also marks the words that changed within rewritten lines; it is off by default. `s` and `u` act on the change block at point, or exactly the
 selected lines, through Magit. Nothing is ever staged automatically, and
 review buffers refresh only on `r`, `R`, or a Git action.
 

@@ -429,7 +429,7 @@
       (should (string-match-p (regexp-quote fenced) (buffer-string))))))
 
 (ert-deftest faltoo-git-review-highlights-the-words-changed-within-a-line ()
-  "Scenario: A rewritten line also marks which of its words changed; new lines do not."
+  "Scenario: Off by default, w marks the words changed within rewritten lines; new lines get none."
   (faltoo-git-test--with-review
    "def function(list: type): list\nkeep\n"
    "def function(List: type): List\nkeep\nbrand new line\n"
@@ -439,18 +439,19 @@
                          (sort (seq-filter (lambda (overlay) (eq (overlay-get overlay 'face) face))
                                            (overlays-in (point-min) (point-max)))
                                (lambda (a b) (< (overlay-start a) (overlay-start b)))))))
-       ;; Then the removed and added rows mark their changed words, and the
-       ;; added-only line has nothing to compare with.
+       ;; Given the review opened without word marks.
+       (should-not (or (refined 'diff-refine-removed) (refined 'diff-refine-added)))
+       ;; When pressing w, the removed and added rows mark their changed words,
+       ;; and the added-only line has nothing to compare with.
+       (should (eq (keymap-lookup faltoo-review-mode-map "w") #'faltoo-review-toggle-word-marks))
+       (faltoo-review-toggle-word-marks)
        (should (equal (refined 'diff-refine-removed) '("list" "list")))
        (should (equal (refined 'diff-refine-added) '("List" "List")))
        ;; When the review refreshes, the marks are not doubled.
        (faltoo-review-refresh-buffer)
        (should (equal (refined 'diff-refine-added) '("List" "List")))
-       ;; When pressing w, the marks go, and come back on the next press.
-       (should (eq (keymap-lookup faltoo-review-mode-map "w") #'faltoo-review-toggle-word-marks))
+       ;; When pressing w again, the marks go.
        (faltoo-review-toggle-word-marks)
-       (should-not (or (refined 'diff-refine-removed) (refined 'diff-refine-added)))
-       (faltoo-review-toggle-word-marks)
-       (should (equal (refined 'diff-refine-removed) '("list" "list")))))))
+       (should-not (or (refined 'diff-refine-removed) (refined 'diff-refine-added)))))))
 
 ;;; faltoo-review-git-test.el ends here

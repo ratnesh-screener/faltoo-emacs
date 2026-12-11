@@ -26,9 +26,10 @@
 (defvar-local faltoo-review-hidden-type nil
   "Diff row type hidden in this review buffer, or nil for the full view.")
 
-(defvar faltoo-review-word-marks t
+(defvar faltoo-review-word-marks nil
   "Non-nil to mark the words changed within rewritten lines.
-Off, a refresh also skips the `diff' run per hunk that finds them.")
+Off by default: they are wanted now and then, and off, a refresh also skips
+the `diff' run per hunk that finds them.")
 
 (defvar-local faltoo-review-diff-buffer nil
   "Plain backing buffer for this file's staged and unstaged Magit sections.")
