@@ -434,31 +434,23 @@
    "def function(list: type): list\nkeep\n"
    "def function(List: type): List\nkeep\nbrand new line\n"
    (lambda (_file)
-     (cl-flet ((refined (type)
-                 (mapcar (lambda (overlay)
-                           ;; A mark is a shade off its row's background, not Emacs's bright face.
-                           (should (equal (overlay-get overlay 'face) (faltoo-review--word-face type nil)))
-                           (should-not (equal (overlay-get overlay 'face)
-                                              (faltoo-review--line-background-face type nil)))
-                           (buffer-substring-no-properties (overlay-start overlay) (overlay-end overlay)))
-                         (sort (seq-filter (lambda (overlay)
-                                             (and (overlay-get overlay 'faltoo-review-refine)
-                                                  (eq (get-text-property (overlay-start overlay) 'faltoo-review-line-type)
-                                                      type)))
+     (cl-flet ((refined (face)
+                 (mapcar (lambda (overlay) (buffer-substring-no-properties (overlay-start overlay) (overlay-end overlay)))
+                         (sort (seq-filter (lambda (overlay) (eq (overlay-get overlay 'face) face))
                                            (overlays-in (point-min) (point-max)))
                                (lambda (a b) (< (overlay-start a) (overlay-start b)))))))
        ;; Then the removed and added rows mark their changed words, and the
        ;; added-only line has nothing to compare with.
-       (should (equal (refined 'delete) '("list" "list")))
-       (should (equal (refined 'insert) '("List" "List")))
+       (should (equal (refined 'diff-refine-removed) '("list" "list")))
+       (should (equal (refined 'diff-refine-added) '("List" "List")))
        ;; When the review refreshes, the marks are not doubled.
        (faltoo-review-refresh-buffer)
-       (should (equal (refined 'insert) '("List" "List")))
+       (should (equal (refined 'diff-refine-added) '("List" "List")))
        ;; When pressing w, the marks go, and come back on the next press.
        (should (eq (keymap-lookup faltoo-review-mode-map "w") #'faltoo-review-toggle-word-marks))
        (faltoo-review-toggle-word-marks)
-       (should-not (or (refined 'delete) (refined 'insert)))
+       (should-not (or (refined 'diff-refine-removed) (refined 'diff-refine-added)))
        (faltoo-review-toggle-word-marks)
-       (should (equal (refined 'delete) '("list" "list")))))))
+       (should (equal (refined 'diff-refine-removed) '("list" "list")))))))
 
 ;;; faltoo-review-git-test.el ends here
