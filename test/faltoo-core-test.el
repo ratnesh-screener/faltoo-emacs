@@ -51,7 +51,11 @@
          (should (equal (faltoo-status-string) " Claude:answering"))
          ;; And once a model is recorded, the mode line shows it as is.
          (faltoo-set-workspace-setting ws-a 'model "Gemini 4 Neon")
-         (should (equal (faltoo-status-string) " Gemini 4 Neon:answering")))
+         (should (equal (faltoo-status-string) " Gemini 4 Neon:answering"))
+         ;; And without one, a CLI shows by its display name.
+         (faltoo-set-workspace-setting ws-a 'model nil)
+         (faltoo-set-workspace-setting ws-a 'connector 'agy)
+         (should (equal (faltoo-status-string) " Gemini:answering")))
        (with-current-buffer (find-file-noselect file-b)
          (should-not (string-match-p "answering" (faltoo-status-string))))))))
 

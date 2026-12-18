@@ -108,6 +108,7 @@ The result is (BEG END START-LINE END-LINE CODE)."
 
 (declare-function faltoo-connector "faltoo-connector")
 (declare-function faltoo-workspace-setting "faltoo-connector")
+(defvar faltoo-connectors)
 (declare-function faltoo-queue-count "faltoo-queue")
 (declare-function faltoo-queue-paused-p "faltoo-queue")
 (declare-function faltoo-comments-count "faltoo-comments")
@@ -142,7 +143,7 @@ The result is (BEG END START-LINE END-LINE CODE)."
                                      (format "%d comment%s" comments (if (= comments 1) "" "s")))))))
     (if parts
         (concat " " (or (faltoo-workspace-setting workspace 'model)
-                        (capitalize (symbol-name (faltoo-connector workspace))))
+                        (alist-get (faltoo-connector workspace) faltoo-connectors))
                 ":" (string-join parts " · "))
       "")))
 

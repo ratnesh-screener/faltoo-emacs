@@ -39,8 +39,9 @@ ANNOTATION returns an item's completion annotation. A repeated label gets
 (defun faltoo-choose-connector (connector)
   "Use CONNECTOR for the current workspace, also after restarts."
   (interactive (let ((current (faltoo-connector (faltoo-workspace))))
-                 (list (faltoo-session-pick "Connector: " faltoo-connectors #'symbol-name
-                                            (lambda (connector) (and (eq connector current) "  current"))))))
+                 (list (car (faltoo-session-pick "Connector: " faltoo-connectors #'cdr
+                                                 (lambda (connector) (and (eq (car connector) current)
+                                                                          "  current")))))))
   (let ((workspace (faltoo-workspace)))
     ;; The running answer belongs to the old connector.
     (when (faltoo-workspace-submitting-p workspace)

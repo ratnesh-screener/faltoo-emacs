@@ -12,7 +12,8 @@
   :group 'faltoo)
 
 (defvar faltoo-connectors nil
-  "Loaded connectors; each connector file adds its symbol.")
+  "Loaded connectors as (SYMBOL . NAME); each connector file adds itself.
+NAME is how the connector choice and the mode line show it.")
 
 ;;; Workspace settings
 ;; Saved per workspace across restarts: its connector, and what connectors keep.

@@ -19,7 +19,7 @@
   :type 'string
   :group 'faltoo)
 
-(add-to-list 'faltoo-connectors 'agy)
+(add-to-list 'faltoo-connectors '(agy . "Gemini"))
 
 (defvar faltoo-agy-processes (make-hash-table :test #'equal)
   "Each workspace's live `agy acp' process.")

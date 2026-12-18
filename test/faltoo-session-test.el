@@ -152,17 +152,22 @@
   (let* ((dir (make-temp-file "faltoo-workspaces" t))
          (faltoo-workspaces-file (expand-file-name "faltoo/workspaces.eld" dir))
          (faltoo-workspace-settings nil)
-         (faltoo-connectors '(claude agy))
-         refreshed)
+         (faltoo-connectors '((claude . "Claude") (agy . "Gemini")))
+         refreshed labels)
     (unwind-protect
         (cl-letf (((symbol-function 'faltoo-workspace) (lambda () "/repo-a/"))
                   ((symbol-function 'faltoo-chat-refresh) (lambda (workspace) (setq refreshed workspace)))
-                  ((symbol-function 'completing-read) (lambda (&rest _) "agy")))
+                  ((symbol-function 'completing-read)
+                   (lambda (_prompt collection &rest _)
+                     (setq labels (all-completions "" collection))
+                     "Gemini")))
           ;; Given repo A had a model saved from the previous connector.
           (faltoo-set-workspace-setting "/repo-a/" 'model "claude-opus-5-5")
-          ;; When choosing agy in one workspace.
+          ;; When choosing Gemini in one workspace.
           (call-interactively #'faltoo-choose-connector)
-          ;; Then it uses agy, clears the old model, and shows its transcript, while another keeps the default.
+          ;; Then the CLIs were offered by their display names.
+          (should (equal labels '("Claude" "Gemini")))
+          ;; And it uses agy, clears the old model, and shows its transcript, while another keeps the default.
           (should (eq (faltoo-connector "/repo-a/") 'agy))
           (should-not (faltoo-workspace-setting "/repo-a/" 'model))
           (should (eq (faltoo-connector "/repo-b/") 'claude))

@@ -38,7 +38,7 @@ A compaction resets them; Claude itself auto-compacts near its limit."
           "something else. Answer it from what is already in the conversation, in one reply. "
           "Don't continue or resume any task, don't use tools, and don't start sub-agents."))
 
-(add-to-list 'faltoo-connectors 'claude)
+(add-to-list 'faltoo-connectors '(claude . "Claude"))
 
 (defvar faltoo-claude-processes (make-hash-table :test #'equal)
   "Each workspace's live `claude' process.")
