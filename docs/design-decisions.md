@@ -11,6 +11,7 @@ Use normal Emacs buffers, local modes, completion, overlays, and process filters
 ## Workspace and transport
 
 - Use the current buffer's Git root; outside Git, inform once and use its folder. Directory selection opens that workspace without first visiting a file.
+- A repository can be linked to another workspace's session with `C-c f L`, for work spanning repos. `faltoo-workspace` follows the link, so everything about the session does too: Ask, comments, queue, mode line, transcript, reloads, and file references. Git commands use the file's own Git root. Links are one level deep, one session per repo, and saved as `linked-to` in the linked repo's settings. Paths in prompts are relative to the session's folder (`../other/file.py`), where its CLI runs. Linking refuses a repo with pending comments, since they belong to its own session.
 - Generic chat is anchored at `faltoo-generic-chat-directory`, not the current source repo.
 - Transcripts and popups retain their workspace in `default-directory`. Running requests, queues, and comments are scoped by workspace.
 - The core talks to a CLI only through a connector's four functions in `faltoo-connector.el`: send, cancel, history, and commands. Everything CLI-specific, including sessions, sub-agents, and restart, is a connector command listed by `C-c /`. Claude is the default; `C-c f b` picks a workspace's connector, saved with its other choices in `~/.emacs.d/faltoo/workspaces.eld`.

@@ -19,6 +19,9 @@
 (defvar faltoo-last-non-git-workspace-message nil
   "Last non-Git workspace Faltoo reported as a folder fallback.")
 
+(declare-function faltoo-linked-workspace "faltoo-connector")
+(declare-function faltoo-linked-repos "faltoo-connector")
+
 (defun faltoo-git-root ()
   "Return the current Git root, or current folder when outside Git."
   (if-let* ((root (locate-dominating-file default-directory ".git")))
@@ -30,9 +33,11 @@
       workspace)))
 
 (defun faltoo-workspace ()
-  "Return the current buffer's workspace: a Faltoo buffer's own, else the Git root.
+  "Return the workspace whose session the current buffer works with.
+That is a Faltoo buffer's own, else the Git root or the workspace it is linked
+to. For Git itself use the Git root: a linked repository keeps its own.
 Always a true directory name, so callers compare and key by it as is."
-  (or faltoo-buffer-workspace (faltoo-git-root)))
+  (or faltoo-buffer-workspace (faltoo-linked-workspace (faltoo-git-root))))
 
 (defun faltoo-workspace-submitting-p (&optional workspace)
   "Return non-nil when WORKSPACE has a running Faltoo request."
@@ -115,21 +120,22 @@ The result is (BEG END START-LINE END-LINE CODE)."
 (defvar faltoo-queue-paused-workspaces)
 (defvar faltoo-comments)
 
-(defvar-local faltoo--status-workspace nil
-  "This buffer's (DIRECTORY . WORKSPACE), so redisplay need not search the disk.")
+(defvar-local faltoo--status-root nil
+  "This buffer's (DIRECTORY . GIT-ROOT), so redisplay need not search the disk.")
 
 (defun faltoo-status-string ()
   "Return a compact status string for mode-line use."
-  ;; Mode lines redisplay constantly, so the workspace is cached per
+  ;; Mode lines redisplay constantly, so the Git root is cached per
   ;; directory and empty comment and pause tables are not searched.
   (let* ((workspace
           (or faltoo-buffer-workspace
-              (cdr (if (equal (car faltoo--status-workspace) default-directory)
-                       faltoo--status-workspace
-                     (setq faltoo--status-workspace
-                           (cons default-directory
-                                 (file-truename (or (locate-dominating-file default-directory ".git")
-                                                    default-directory))))))))
+              (faltoo-linked-workspace
+               (cdr (if (equal (car faltoo--status-root) default-directory)
+                        faltoo--status-root
+                      (setq faltoo--status-root
+                            (cons default-directory
+                                  (file-truename (or (locate-dominating-file default-directory ".git")
+                                                     default-directory)))))))))
          (queued (faltoo-queue-count workspace))
          (comments (if (zerop (hash-table-count faltoo-comments))
                        0
@@ -151,16 +157,18 @@ The result is (BEG END START-LINE END-LINE CODE)."
   (add-to-list 'global-mode-string '(:eval (faltoo-status-string)) t))
 
 (defun faltoo-reload-workspace-buffers (workspace)
-  "Reload unmodified file-visiting buffers under WORKSPACE from disk."
-  (dolist (buf (buffer-list))
-    (with-current-buffer buf
-      (when (and buffer-file-name
-                 (file-exists-p buffer-file-name)
-                 (string-prefix-p workspace (file-truename buffer-file-name))
-                 (not (buffer-modified-p))
-                 (not (verify-visited-file-modtime)))
-        (let ((buffer-read-only nil))
-          (revert-buffer :ignore-auto :noconfirm)))))
+  "Reload unmodified file buffers under WORKSPACE and its linked repositories."
+  (let ((roots (cons workspace (faltoo-linked-repos workspace))))
+    (dolist (buf (buffer-list))
+      (with-current-buffer buf
+        (when (and buffer-file-name
+                   (file-exists-p buffer-file-name)
+                   (let ((file (file-truename buffer-file-name)))
+                     (seq-some (lambda (root) (string-prefix-p root file)) roots))
+                   (not (buffer-modified-p))
+                   (not (verify-visited-file-modtime)))
+          (let ((buffer-read-only nil))
+            (revert-buffer :ignore-auto :noconfirm))))))
   (run-hook-with-args 'faltoo-after-reload-workspace-buffers-hook workspace))
 
 ;;; Quit guard

@@ -177,4 +177,67 @@
           (should (eq (faltoo-connector "/repo-a/") 'agy)))
       (delete-directory dir t))))
 
+(ert-deftest faltoo-linked-repo-shares-the-session-until-unlinked ()
+  "Scenario: C-c f L makes another repo's files work with this session; picking it again undoes it."
+  (should (eq (keymap-lookup faltoo-command-map "L") #'faltoo-link-repo))
+  (faltoo-test--with-two-temp-git-files
+   (lambda (file-a root-a file-b root-b)
+     (let ((faltoo-workspace-settings nil)
+           (faltoo-submitting-workspaces (make-hash-table :test #'equal))
+           (faltoo-comments (make-hash-table :test #'equal))
+           (buffer-b (find-file-noselect file-b))
+           offered)
+       (cl-letf (((symbol-function 'read-directory-name) (lambda (&rest _) root-b))
+                 ((symbol-function 'completing-read)
+                  (lambda (_prompt collection &rest _)
+                    (setq offered (all-completions "" collection))
+                    (car offered))))
+         (with-current-buffer (find-file-noselect file-a)
+           ;; When linking repo B from a file in repo A.
+           (call-interactively #'faltoo-link-repo)
+
+           ;; Then B's files belong to A's session, also after a restart.
+           (setq faltoo-workspace-settings (faltoo-read-workspace-settings))
+           (faltoo-set-workspace-submitting root-a t)
+           (with-current-buffer buffer-b
+             (should (equal (faltoo-workspace) root-a))
+             (should (equal (faltoo-status-string) " Claude:answering"))
+             (should (equal (faltoo-relative-file file-b) (file-relative-name file-b root-a)))
+             ;; Git commands still act on B.
+             (should (equal (faltoo-review--repo) root-b)))
+
+           ;; And file references offer both repos, relative to the session's folder.
+           (cl-letf (((symbol-function 'shell-command-to-string)
+                      (lambda (_) (if (equal default-directory root-a) "a.py\n" "b.py\n"))))
+             (with-temp-buffer
+               (setq faltoo-buffer-workspace root-a)
+               (faltoo-insert-file-reference))
+             (should (equal offered (list "a.py" (file-relative-name file-b root-a)))))
+
+           ;; And an answer reloads the files it changed in B.
+           (write-region "b = 2\n" nil file-b nil 'silent)
+           (set-file-times file-b (time-add nil 5))
+           (faltoo-reload-workspace-buffers root-a)
+           (should (equal (with-current-buffer buffer-b (buffer-string)) "b = 2\n"))
+
+           ;; When picking B again, listed first, it is on its own again.
+           (call-interactively #'faltoo-link-repo)
+           (should (equal (car offered) (abbreviate-file-name root-b)))
+           (should (equal (with-current-buffer buffer-b (faltoo-workspace)) root-b))))))))
+
+(ert-deftest faltoo-link-repo-refuses-links-that-would-lose-something ()
+  "Scenario: A repo can't be linked to itself, over its own links, or with comments pending."
+  (faltoo-test--with-two-temp-git-files
+   (lambda (_file-a root-a _file-b root-b)
+     (pcase-dolist (`(,repo ,settings ,comments)
+                    `((,root-a nil nil)
+                      (,root-b (("/third/" linked-to ,root-b)) nil)
+                      (,root-b nil (,(make-faltoo-comment :text "pending")))))
+       (let ((faltoo-workspace-settings settings)
+             (faltoo-comments (make-hash-table :test #'equal))
+             (default-directory root-a))
+         (faltoo-comments--set comments root-b)
+         (should-error (faltoo-link-repo repo) :type 'user-error)
+         (should-not (faltoo-workspace-setting repo 'linked-to)))))))
+
 ;;; faltoo-session-test.el ends here

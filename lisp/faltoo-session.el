@@ -52,6 +52,36 @@ ANNOTATION returns an item's completion annotation. A repeated label gets
     (faltoo-set-workspace-setting workspace 'connector connector)
     (faltoo-chat-refresh workspace)))
 
+(declare-function faltoo-comments-count "faltoo-comments")
+
+(defun faltoo-link-repo (repo)
+  "Link REPO to the current workspace's session, or unlink it when linked.
+Ask, comments, and answers' reloads then treat its files as the workspace's;
+Git commands keep to REPO. Its own session waits until it is unlinked."
+  (interactive
+   (list (or (when-let* ((linked (faltoo-linked-repos (faltoo-workspace))))
+               ;; The last item, nil, asks for a folder.
+               (faltoo-session-pick "Link or unlink: " (append linked '(nil))
+                                    (lambda (repo) (if repo (abbreviate-file-name repo) "Another folder…"))
+                                    (lambda (repo) (and repo "  linked"))))
+             (read-directory-name "Link repository: " (file-name-parent-directory (faltoo-workspace)) nil t))))
+  (let* ((workspace (faltoo-workspace))
+         (repo (let ((default-directory (file-name-as-directory repo))) (faltoo-git-root)))
+         (unlink (equal (faltoo-workspace-setting repo 'linked-to) workspace)))
+    (unless unlink
+      (when (equal repo workspace)
+        (user-error "This session already works in %s" (abbreviate-file-name repo)))
+      ;; Links are one level deep; files linked to REPO would lose this session.
+      (when (faltoo-linked-repos repo)
+        (user-error "Unlink the repositories linked to %s first" (abbreviate-file-name repo)))
+      ;; Its comments belong to its own session, out of reach once linked.
+      (when (> (faltoo-comments-count repo) 0)
+        (user-error "Submit or delete the comments pending in %s first" (abbreviate-file-name repo))))
+    (faltoo-set-workspace-setting repo 'linked-to (and (not unlink) workspace))
+    (force-mode-line-update t)
+    (message "%s %s %s" (abbreviate-file-name repo) (if unlink "unlinked from" "linked to")
+             (abbreviate-file-name workspace))))
+
 (defun faltoo-run-session-command ()
   "Run one of the workspace connector's commands."
   (interactive)

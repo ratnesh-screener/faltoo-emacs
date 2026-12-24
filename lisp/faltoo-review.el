@@ -617,9 +617,9 @@ Magit builds region patches from the full hunks, so context stays intact."
   (recenter))
 
 (defun faltoo-magit-status ()
-  "Open Magit status for the Faltoo workspace."
+  "Open Magit status for the current repository."
   (interactive)
-  (magit-status-setup-buffer (faltoo-workspace)))
+  (magit-status-setup-buffer (faltoo-review--repo)))
 
 (defun faltoo-magit-diff-current-file ()
   "Open Magit diff for the reviewed source file."

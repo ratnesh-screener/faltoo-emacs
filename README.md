@@ -21,6 +21,10 @@ Needs Emacs 30.2, `posframe`, `magit`, `markdown-mode`, Git, the system
 - **Workspace**: the buffer's Git root, or its folder outside Git. Each
   workspace has its own transcript, queue, comments, and CLI session, and
   answers independently. Generic chat uses `faltoo-generic-chat-directory`.
+- **Linked repos**: `C-c f L` lets one session span repositories. Ask,
+  comments, and the transcript key in a linked repo's files then use this
+  session, while review, staging, and Magit keep to that repo. A repo links
+  to one session at a time; its own session waits until you unlink it.
 - **Claude** runs headless with `bypassPermissions`, one process per
   workspace, continuing that directory's latest session. Background tasks
   survive between turns, and Claude's own follow-ups stream in as
@@ -54,6 +58,7 @@ Everywhere, under `C-c f`:
 | `g` | Magit status |
 | `A` | Open a sub-agent's conversation |
 | `b` | Choose this workspace's CLI |
+| `L` | Link another repo to this session, or unlink it |
 | `r` / `R` | Reload the plugin / restart the CLI |
 
 In popups and the transcript:
@@ -135,7 +140,7 @@ warn once at 500k and 750k tokens of context
 Slash text typed in a prompt is sent as is, so Claude's own commands and
 skills (e.g. `/code-review`) work too. Saved prompts for `C-c p` are files
 in `faltoo-prompts-directory` (`~/.emacs.d/faltoo/prompts/`). Workspace
-choices (CLI, session, model) are saved in
+choices (CLI, session, model, links) are saved in
 `~/.emacs.d/faltoo/workspaces.eld`.
 
 ## Testing

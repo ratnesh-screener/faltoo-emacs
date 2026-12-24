@@ -41,6 +41,7 @@
                    ("r" . faltoo-reload)
                    ("R" . faltoo-restart)
                    ("b" . faltoo-choose-connector)
+                   ("L" . faltoo-link-repo)
                    ("A" . faltoo-subagent)
                    ("q" . faltoo-request-cancel)
                    ("u" . faltoo-review-unstaged)

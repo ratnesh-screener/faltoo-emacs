@@ -42,6 +42,15 @@ NAME is how the connector choice and the mode line show it.")
     (let ((print-length nil) (print-level nil))
       (prin1 faltoo-workspace-settings (current-buffer)))))
 
+(defun faltoo-linked-workspace (repo)
+  "Return the workspace whose session REPO is linked to, or REPO itself."
+  (or (faltoo-workspace-setting repo 'linked-to) repo))
+
+(defun faltoo-linked-repos (workspace)
+  "Return the other repositories linked to WORKSPACE's session."
+  (cl-loop for (repo . settings) in faltoo-workspace-settings
+           when (equal (plist-get settings 'linked-to) workspace) collect repo))
+
 (defun faltoo-connector (workspace)
   "Return WORKSPACE's chosen connector, else `faltoo-connector'."
   (or (faltoo-workspace-setting workspace 'connector) faltoo-connector))

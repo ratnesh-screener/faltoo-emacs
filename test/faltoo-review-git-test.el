@@ -510,4 +510,42 @@
        (should (review other))
        (should (equal faltoo-review-files (list other)))))))
 
+(ert-deftest faltoo-git-review-of-a-linked-repo-comments-to-the-session ()
+  "Scenario: Reviewing a linked repo diffs and stages there, and its comments join the session."
+  (faltoo-git-test--with-two-repos
+   (lambda (main other)
+     (let ((faltoo-workspace-settings nil)
+           (session (file-name-directory main)))
+       (faltoo-set-workspace-setting (file-name-directory other) 'linked-to session)
+       ;; Given a review of the linked repo.
+       (find-file other)
+       (faltoo-review-unstaged)
+       (should (string-match-p "added in other" (buffer-string)))
+
+       ;; When commenting on its added line.
+       (goto-char (point-min))
+       (forward-line 1)
+       (cl-letf (((symbol-function 'faltoo-popup-show) #'ignore)
+                 ((symbol-function 'faltoo-popup-close) #'ignore))
+         (faltoo-comment)
+         (with-current-buffer "*Faltoo Comment*"
+           (goto-char (point-max))
+           (insert "why?")
+           (faltoo-comment-save)))
+
+       ;; Then the session holds it, naming the file from the session's folder.
+       (should (string-match-p "File name `\\.\\./other/same\\.txt`"
+                               (faltoo-comments--prompt (faltoo-comments--list session))))
+
+       ;; And stopping the review moves its highlight back to the source file.
+       (faltoo-review-stop)
+       (should (eq (overlay-buffer (faltoo-comment-overlay (car (faltoo-comments--list session))))
+                   (find-buffer-visiting other)))
+
+       ;; And staging works on the linked repo.
+       (faltoo-review-unstaged)
+       (faltoo-stage-current-file)
+       (let ((default-directory (file-name-directory other)))
+         (should (equal (magit-git-string "diff" "--cached" "--name-only") "same.txt")))))))
+
 ;;; faltoo-review-git-test.el ends here

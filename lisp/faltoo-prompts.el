@@ -2,13 +2,22 @@
 
 (require 'subr-x)
 (require 'faltoo-core)
+(require 'faltoo-connector)
 (require 'faltoo-session)
 
 (defun faltoo-insert-file-reference ()
-  "Insert a backtick file reference using Git tracked/untracked files."
+  "Insert a backtick reference to a Git file of the workspace or a linked repo.
+Paths are relative to the workspace, where its CLI runs."
   (interactive)
-  (let* ((default-directory (faltoo-workspace))
-         (files (split-string (shell-command-to-string "git ls-files --cached --others --exclude-standard") "\n" t))
+  (let* ((workspace (faltoo-workspace))
+         (files (mapcan (lambda (repo)
+                          (let ((default-directory repo)
+                                (prefix (string-remove-prefix "./" (file-relative-name repo workspace))))
+                            (mapcar (lambda (file) (concat prefix file))
+                                    (split-string (shell-command-to-string
+                                                   "git ls-files --cached --others --exclude-standard")
+                                                  "\n" t))))
+                        (cons workspace (faltoo-linked-repos workspace))))
          (file (completing-read "File: " files nil t)))
     (insert "`" file "`")))
 
