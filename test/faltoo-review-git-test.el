@@ -548,4 +548,29 @@
        (let ((default-directory (file-name-directory other)))
          (should (equal (magit-git-string "diff" "--cached" "--name-only") "same.txt")))))))
 
+(ert-deftest faltoo-git-review-of-a-linked-session-covers-every-repo ()
+  "Scenario: With a repo linked, one review holds both repos' files, wherever it is started."
+  (faltoo-git-test--with-two-repos
+   (lambda (main other)
+     (let ((faltoo-workspace-settings nil)
+           (session (file-name-directory main)))
+       (faltoo-set-workspace-setting (file-name-directory other) 'linked-to session)
+       ;; When starting review from the session's transcript.
+       (switch-to-buffer (faltoo-chat-render nil session))
+       (faltoo-review-unstaged)
+       (set-buffer (window-buffer))
+       ;; Then it opens on the session's file, and n and p move through both repos.
+       (dolist (file (list main other main))
+         (should (equal faltoo-review-source-file file))
+         (should (string-match-p "/2\\]" (faltoo-review-lighter)))
+         (faltoo-review-next-file))
+       ;; And stopping it from either repo closes both.
+       (faltoo-review-stop)
+       (should-not faltoo-review-files)
+       ;; When starting from the linked repo's file, it opens there.
+       (find-file other)
+       (faltoo-review-unstaged)
+       (should (equal faltoo-review-source-file other))
+       (should (= (length faltoo-review-files) 2))))))
+
 ;;; faltoo-review-git-test.el ends here

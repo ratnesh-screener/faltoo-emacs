@@ -23,7 +23,8 @@ Needs Emacs 30.2, `posframe`, `magit`, `markdown-mode`, Git, the system
   answers independently. Generic chat uses `faltoo-generic-chat-directory`.
 - **Linked repos**: `C-c f L` lets one session span repositories. Ask,
   comments, and the transcript key in a linked repo's files then use this
-  session, while review, staging, and Magit keep to that repo. A repo links
+  session, and one review covers all its repos. Staging and Magit keep to
+  the file's own repo. A repo links
   to one session at a time; its own session waits until you unlink it.
 - **Claude** runs headless with `bypassPermissions`, one process per
   workspace, continuing that directory's latest session. Background tasks
@@ -113,7 +114,7 @@ staged ones. `w` also marks the words that changed within rewritten lines;
 it is off by default. `s` and `u` act on the change block at point, or
 exactly the selected lines, through Magit. Nothing is ever staged
 automatically, and review buffers refresh only on `r`, `R`, or a Git
-action. Each repository has its own review, so several can stay open.
+action. Each session has its own review, so several can stay open.
 
 `M-.` works through the source buffer and stays in review for files in
 the repository. Non-text files show their path; images display inline.

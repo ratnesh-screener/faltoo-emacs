@@ -215,13 +215,19 @@ Unchanged files open as review buffers too and join the review set."
   "Return the current buffer's Git root, without a disk search in review buffers."
   (or faltoo-review-repo (faltoo-git-root)))
 
+(defun faltoo-review--repos ()
+  "Return the repositories reviewed together: a session's own and its linked ones."
+  (let ((workspace (faltoo-linked-workspace (faltoo-review--repo))))
+    (cons workspace (faltoo-linked-repos workspace))))
+
 (defun faltoo-review--files ()
-  "Return the files under review in the current buffer's repository."
-  (let ((repo (faltoo-review--repo)))
-    (seq-filter (lambda (file) (string-prefix-p repo file)) faltoo-review-files)))
+  "Return the files in the current buffer's review."
+  (let ((repos (faltoo-review--repos)))
+    (seq-filter (lambda (file) (seq-some (lambda (repo) (string-prefix-p repo file)) repos))
+                faltoo-review-files)))
 
 (defun faltoo-review-file-index (file)
-  "Return FILE's zero-based index in its repository's review."
+  "Return FILE's zero-based index in the current buffer's review."
   (cl-position (file-truename file) (faltoo-review--files) :test #'string=))
 
 (defun faltoo-review-lighter ()
@@ -435,14 +441,14 @@ The unstaged pass maps worktree to index; the staged pass uses that same map."
                         (delete-dups (append (magit-unstaged-files) (magit-untracked-files)))))))
 
 (defun faltoo-review-unstaged ()
-  "Review the current repository's unstaged files, or re-read them.
-Reviews open in other repositories stay as they are."
+  "Review the unstaged files of the session's repositories, or re-read them.
+Reviews of other sessions' repositories stay as they are."
   (interactive)
   (let* ((workspace (faltoo-workspace))
          ;; From a review buffer (e.g. R), stay on its file while it is unstaged.
          (current faltoo-review-source-file)
          (old-files (faltoo-review--files))
-         (new-files (faltoo-review--unstaged-files (faltoo-review--repo)))
+         (new-files (mapcan #'faltoo-review--unstaged-files (faltoo-review--repos)))
          (removed-files (cl-set-difference old-files new-files :test #'string=)))
     (setq faltoo-review-files
           (append (cl-set-difference faltoo-review-files old-files :test #'string=) new-files))
@@ -452,8 +458,11 @@ Reviews open in other repositories stay as they are."
     (unless new-files
       (user-error "No unstaged files"))
     (faltoo-review-refresh-all new-files)
-    (let ((buffer (faltoo-review-buffer (or (car (member current new-files))
-                                            (car new-files)))))
+    (let* ((repo (faltoo-review--repo))
+           (buffer (faltoo-review-buffer
+                    (or (car (member current new-files))
+                        (seq-find (lambda (file) (string-prefix-p repo file)) new-files)
+                        (car new-files)))))
       (if (derived-mode-p 'faltoo-chat-mode)
           (pop-to-buffer buffer #'display-buffer-pop-up-window)
         (switch-to-buffer buffer)))
@@ -483,7 +492,7 @@ Reviews open in other repositories stay as they are."
   (faltoo-review--switch -1))
 
 (defun faltoo-review-stop ()
-  "Stop this repository's review: close its buffers, keep pending comments."
+  "Stop the current review: close its buffers, keep pending comments."
   (interactive)
   (let ((source (and faltoo-review-source-file (find-file-noselect faltoo-review-source-file)))
         (workspace (faltoo-workspace))
