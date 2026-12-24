@@ -82,10 +82,11 @@ removed")
         (with-temp-buffer
           ;; Given the review command starts from a transcript buffer.
           (faltoo-chat-mode)
-          (cl-letf (((symbol-function (quote faltoo-workspace)) (lambda () "/repo/"))
+          (cl-letf (((symbol-function 'faltoo-git-root) (lambda () "/repo/"))
                     ((symbol-function 'faltoo-review--unstaged-files)
                      (lambda (_workspace) '("/repo/sample.py")))
                     ((symbol-function 'file-truename) #'identity)
+                    ((symbol-function 'faltoo-review-refresh-all) #'ignore)
                     ((symbol-function 'faltoo-review-buffer) (lambda (_file) review-buffer))
                     ((symbol-function 'pop-to-buffer)
                      (lambda (buffer &optional action &rest _args)
@@ -103,14 +104,15 @@ removed")
       (kill-buffer review-buffer))))
 
 (ert-deftest faltoo-review-buffer-name-follows-the-reviewed-file-repository ()
-  "Scenario: Review buffer identity does not depend on the currently selected repo."
+  "Scenario: A review buffer is named by its file's repo, whichever repo is current."
   (faltoo-test--with-temp-git-file
    '("one")
-   (lambda (file _root)
+   (lambda (file root)
      (let ((default-directory (file-name-as-directory (file-truename (make-temp-file "faltoo-other" t)))))
        (unwind-protect
            (should (equal (faltoo-review-buffer-name file)
-                          "*Faltoo Review: sample.py*"))
+                          (format "*Faltoo Review: %s/sample.py*"
+                                  (file-name-nondirectory (directory-file-name root)))))
          (delete-directory default-directory t))))))
 
 (ert-deftest faltoo-review-buffer-renders-full-file-with-inline-deletions ()
@@ -522,8 +524,8 @@ old three
 (ert-deftest faltoo-review-refresh-command-rebuilds-the-intended-review-buffers ()
   "Scenario: Lowercase refresh rebuilds one buffer and uppercase refresh rebuilds all."
   (pcase-dolist (`(,command ,expected)
-                  '((faltoo-vc-refresh ("*Faltoo Review: first.py*"))
-                    (faltoo-review-refresh-all
+                  `((faltoo-vc-refresh ("*Faltoo Review: first.py*"))
+                    (,(lambda () (faltoo-review-refresh-all faltoo-review-files))
                      ("*Faltoo Review: first.py*" "*Faltoo Review: second.py*"))))
     (let ((first (get-buffer-create "*Faltoo Review: first.py*"))
           (second (get-buffer-create "*Faltoo Review: second.py*"))
@@ -544,13 +546,13 @@ old three
 
 (ert-deftest faltoo-review-refresh-preserves-visible-reader-positions ()
   "Scenario: Both refresh commands preserve review positions, clamping shorter files."
-  (dolist (command '(faltoo-vc-refresh faltoo-review-refresh-all))
+  (dolist (command (list #'faltoo-vc-refresh
+                         (lambda () (faltoo-review-refresh-all faltoo-review-files))))
     (dolist (shorten '(nil t))
       (faltoo-test--with-temp-git-file
        (make-list 100 "some source code")
-       (lambda (file root)
-         (let ((faltoo-review-files (list file))
-               (faltoo-review-workspace root))
+       (lambda (file _root)
+         (let ((faltoo-review-files (list file)))
            (cl-letf (((symbol-function 'faltoo-test--patch) (lambda (&rest _) ""))
                      ((symbol-function 'magit-refresh) #'ignore))
              (let ((review (faltoo-review-buffer file)))
@@ -577,58 +579,21 @@ old three
                                     (min (nth 2 state) (point-max)))))))
                  (kill-buffer review))))))))))
 
-(ert-deftest faltoo-review-unstaged-closes-the-old-workspace-review-set ()
-  "Scenario: Starting review elsewhere preserves comments owned by the old workspace."
-  (let* ((old-file "/old/old.py")
-         (new-file "/new/new.py")
-         (old-buffer (get-buffer-create "*Faltoo Review: old.py*"))
-         (new-buffer (get-buffer-create "*Faltoo Review: new.py*"))
-         (source-buffer (get-buffer-create "old.py"))
-         (comment (make-faltoo-comment :path old-file :source-buffer old-buffer))
-         (faltoo-review-files (list old-file))
-         (faltoo-review-workspace "/old/")
-         comment-workspaces)
-    (unwind-protect
-        (cl-letf (((symbol-function (quote faltoo-workspace)) (lambda () "/new/"))
-                  ((symbol-function 'faltoo-review--unstaged-files) (lambda (_workspace) (list new-file)))
-                  ((symbol-function 'file-truename) #'identity)
-                  ((symbol-function 'faltoo-review-buffer-name)
-                   (lambda (file) (format "*Faltoo Review: %s*" (file-name-nondirectory file))))
-                  ((symbol-function 'faltoo-comments--list)
-                   (lambda (workspace)
-                     (push workspace comment-workspaces)
-                     (and (equal workspace "/old/") (list comment))))
-                  ((symbol-function 'faltoo-comments--delete-overlays) #'ignore)
-                  ((symbol-function 'faltoo-comments-refresh) #'ignore)
-                  ((symbol-function 'find-file-noselect) (lambda (_file) source-buffer))
-                  ((symbol-function 'faltoo-review-refresh-all) #'ignore)
-                  ((symbol-function 'faltoo-review-buffer) (lambda (_file) new-buffer))
-                  ((symbol-function 'switch-to-buffer) #'ignore)
-                  ((symbol-function 'message) #'ignore))
-          (with-temp-buffer
-            (faltoo-review-unstaged))
-          (should-not (buffer-live-p old-buffer))
-          (should (member "/old/" comment-workspaces))
-          (should (eq (faltoo-comment-source-buffer comment) source-buffer)))
-      (when (buffer-live-p old-buffer) (kill-buffer old-buffer))
-      (kill-buffer new-buffer)
-      (kill-buffer source-buffer))))
-
 (ert-deftest faltoo-review-unstaged-refreshes-loaded-review-buffers ()
   "Scenario: Starting review again refreshes every loaded buffer in its new review set."
   (let ((review-buffer (get-buffer-create "*Faltoo Review Test*")) refreshed)
     (unwind-protect
-        (cl-letf (((symbol-function (quote faltoo-workspace)) (lambda () "/repo/"))
+        (cl-letf (((symbol-function 'faltoo-git-root) (lambda () "/repo/"))
                   ((symbol-function 'faltoo-review--unstaged-files)
                    (lambda (_workspace) '("/repo/sample.py")))
                   ((symbol-function 'file-truename) #'identity)
-                  ((symbol-function 'faltoo-review-refresh-all) (lambda () (setq refreshed t)))
+                  ((symbol-function 'faltoo-review-refresh-all) (lambda (files) (setq refreshed files)))
                   ((symbol-function 'faltoo-review-buffer) (lambda (_file) review-buffer))
                   ((symbol-function 'switch-to-buffer) #'ignore)
                   ((symbol-function 'message) #'ignore))
           (with-temp-buffer
             (faltoo-review-unstaged))
-          (should refreshed))
+          (should (equal refreshed '("/repo/sample.py"))))
       (kill-buffer review-buffer))))
 
 (ert-deftest faltoo-review-staged-background-mutes-the-theme-blue ()

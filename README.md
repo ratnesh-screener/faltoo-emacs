@@ -104,9 +104,11 @@ In review buffers, single keys:
 
 `C-c f u` opens each unstaged file as a read-only, full-file buffer with
 removed lines inline: green and red backgrounds for changes, muted blue for
-staged ones. `w` also marks the words that changed within rewritten lines; it is off by default. `s` and `u` act on the change block at point, or exactly the
-selected lines, through Magit. Nothing is ever staged automatically, and
-review buffers refresh only on `r`, `R`, or a Git action.
+staged ones. `w` also marks the words that changed within rewritten lines;
+it is off by default. `s` and `u` act on the change block at point, or
+exactly the selected lines, through Magit. Nothing is ever staged
+automatically, and review buffers refresh only on `r`, `R`, or a Git
+action. Each repository has its own review, so several can stay open.
 
 `M-.` works through the source buffer and stays in review for files in
 the repository. Non-text files show their path; images display inline.

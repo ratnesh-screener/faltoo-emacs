@@ -10,8 +10,8 @@
 (defvar-local faltoo-buffer-workspace nil
   "The workspace a Faltoo buffer (transcript, queue, popup) belongs to.")
 (defvar faltoo-submitting-workspaces (make-hash-table :test #'equal))
-(defvar faltoo-review-files nil)
-(defvar faltoo-review-workspace nil)
+(defvar faltoo-review-files nil
+  "Files under review, across all repositories.")
 (defvar faltoo-last-assistant-messages (make-hash-table :test #'equal))
 (defvar faltoo-last-rate-limits (make-hash-table :test #'equal))
 (defvar faltoo-after-reload-workspace-buffers-hook nil

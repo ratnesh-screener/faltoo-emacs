@@ -16,7 +16,6 @@
   (let* ((root (file-name-as-directory (make-temp-file "faltoo-git-spec" t)))
          (default-directory root)
          (file (expand-file-name "sample.txt" root))
-         (faltoo-review-workspace root)
          (faltoo-review-files (list file))
          (faltoo-comments (make-hash-table :test #'equal))
          review)
@@ -179,7 +178,6 @@
             (outside (make-temp-file "faltoo-outside" nil ".py" "x\n"))
             (faltoo-git-test--definition nil)
             (faltoo-review-files (list (file-truename file)))
-            (faltoo-review-workspace (file-truename default-directory))
             (review (current-buffer)))
        (write-region "one\n\ndef other():\n    pass\n" nil other nil 'silent)
        (magit-call-git "add" "other.py")
@@ -391,8 +389,7 @@
    "one\n" "one changed\n"
    (lambda (file)
      ;; The helper's temp paths are not canonical; review's own are.
-     (setq faltoo-review-files (list (file-truename file))
-           faltoo-review-workspace (file-truename faltoo-review-workspace))
+     (setq faltoo-review-files (list (file-truename file)))
      (progn
        ;; Given a review of one file, and a new file written since.
        (should (string-match-p "Faltoo\\[1/1\\]" (eval (cadr header-line-format))))
@@ -453,5 +450,64 @@
        ;; When pressing w again, the marks go.
        (faltoo-review-toggle-word-marks)
        (should-not (or (refined 'diff-refine-removed) (refined 'diff-refine-added)))))))
+
+(defun faltoo-git-test--with-two-repos (body)
+  "Call BODY with same.txt in each of two real repos, both with an unstaged line."
+  (let* ((top (file-name-as-directory (file-truename (make-temp-file "faltoo-two" t))))
+         (files (mapcar (lambda (repo) (expand-file-name (concat repo "/same.txt") top)) '("main" "other")))
+         (faltoo-review-files nil)
+         (faltoo-comments (make-hash-table :test #'equal)))
+    (unwind-protect
+        (save-window-excursion
+          (dolist (file files)
+            (make-directory (file-name-directory file))
+            (let ((default-directory (file-name-directory file)))
+              (magit-call-git "init" "-q")
+              (magit-call-git "config" "core.hooksPath" "/dev/null")
+              (write-region "base\n" nil file nil 'silent)
+              (magit-call-git "add" "same.txt")
+              (magit-call-git "-c" "user.name=Test" "-c" "user.email=test@example.invalid" "commit" "-qm" "Base")
+              (write-region (format "base\nadded in %s\n" (file-name-nondirectory (directory-file-name default-directory)))
+                            nil file nil 'silent)))
+          (apply body files))
+      (dolist (buffer (buffer-list))
+        ;; Killing a review kills its diff buffer, which may be later in the list.
+        (when (and (buffer-live-p buffer)
+                   (string-prefix-p top (buffer-local-value 'default-directory buffer)))
+          (with-current-buffer buffer (set-buffer-modified-p nil))
+          (kill-buffer buffer)))
+      (delete-directory top t))))
+
+(ert-deftest faltoo-git-reviews-of-two-repos-stay-open-side-by-side ()
+  "Scenario: Each repo has its own review: starting, staging in, or stopping one leaves the other."
+  (faltoo-git-test--with-two-repos
+   (lambda (main other)
+     (cl-flet ((review (file) (get-buffer (faltoo-review-buffer-name file)))
+               (staged (file) (let ((default-directory (file-name-directory file)))
+                                (magit-git-string "diff" "--cached" "--name-only"))))
+       ;; Given reviews started in both repos, with a file of the same name.
+       (dolist (file (list main other))
+         (find-file file)
+         (faltoo-review-unstaged))
+
+       ;; Then both are open, each counting and cycling its own files.
+       (dolist (file (list main other))
+         (with-current-buffer (review file)
+           (should (string-match-p "added in" (buffer-string)))
+           (should (string-match-p "Faltoo\\[1/1\\]" (faltoo-review-lighter)))))
+       (switch-to-buffer (review main))
+       (faltoo-review-next-file)
+       (should (eq (current-buffer) (review main)))
+
+       ;; When staging in one repo, the other's index is untouched.
+       (faltoo-stage-current-file)
+       (should (equal (staged main) "same.txt"))
+       (should-not (staged other))
+
+       ;; When stopping one review, the other stays.
+       (faltoo-review-stop)
+       (should-not (review main))
+       (should (review other))
+       (should (equal faltoo-review-files (list other)))))))
 
 ;;; faltoo-review-git-test.el ends here

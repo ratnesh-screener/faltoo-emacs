@@ -18,6 +18,8 @@
 (defvar magit-root-section)
 
 (defvar-local faltoo-review-source-file nil)
+(defvar-local faltoo-review-repo nil
+  "The Git root this review buffer's file belongs to.")
 (defvar-local faltoo-review-file-type 'text
   "Either text, an Emacs image type, or nil for a path-only binary review.")
 (defvar-local faltoo-review-eof-line nil
@@ -42,14 +44,14 @@ the `diff' run per hunk that finds them.")
 (defun faltoo-review--diff-sections ()
   "Refresh and return this file's unstaged and staged Magit section groups."
   (let ((file faltoo-review-source-file)
-        (workspace (faltoo-workspace)))
+        (repo faltoo-review-repo))
     (unless faltoo-review-diff-buffer
       (setq faltoo-review-diff-buffer (generate-new-buffer " *Faltoo diff*"))
       (add-hook 'kill-buffer-hook #'faltoo-review--kill-diff nil t))
     (with-current-buffer faltoo-review-diff-buffer
-      (setq default-directory workspace)
+      (setq default-directory repo)
       (setq-local magit-buffer-diff-args '("-U3" "--no-ext-diff")
-                  magit-buffer-diff-files (list (file-relative-name file workspace)))
+                  magit-buffer-diff-files (list (file-relative-name file repo)))
       (erase-buffer)
       (remove-overlays)
       (magit-insert-section (diffbuf)
@@ -124,7 +126,7 @@ the `diff' run per hunk that finds them.")
   "Turn the marks on changed words on or off, in every review buffer."
   (interactive)
   (setq faltoo-review-word-marks (not faltoo-review-word-marks))
-  (faltoo-review-refresh-all)
+  (faltoo-review-refresh-all faltoo-review-files)
   (message "Faltoo review: word marks %s" (if faltoo-review-word-marks "on" "off")))
 
 (defun faltoo-review-header-line ()
@@ -183,9 +185,8 @@ Unchanged files open as review buffers too and join the review set."
   (let* ((marker (xref-location-marker (xref-item-location xref)))
          (file (buffer-file-name (marker-buffer marker))))
     ;; Library code outside the repository keeps its normal location.
-    (if (not (and file (let ((default-directory faltoo-review-workspace))
-                         (or (member (file-truename file) faltoo-review-files)
-                             (magit-file-tracked-p file)))))
+    (if (not (and file (or (member (file-truename file) faltoo-review-files)
+                           (magit-file-tracked-p file))))
         xref
       (let ((line (with-current-buffer (marker-buffer marker) (line-number-at-pos marker)))
             (column (with-current-buffer (marker-buffer marker)
@@ -206,20 +207,29 @@ Unchanged files open as review buffers too and join the review set."
   (faltoo-review--source-xref identifier #'xref-backend-references))
 
 (defun faltoo-review-buffer-name (file)
-  "Return the generated review buffer name for FILE."
+  "Return the generated review buffer name for FILE, led by its repository's name."
   (format "*Faltoo Review: %s*"
-          (file-relative-name file (locate-dominating-file file ".git"))))
+          (file-relative-name file (file-name-parent-directory (locate-dominating-file file ".git")))))
+
+(defun faltoo-review--repo ()
+  "Return the current buffer's Git root, without a disk search in review buffers."
+  (or faltoo-review-repo (faltoo-git-root)))
+
+(defun faltoo-review--files ()
+  "Return the files under review in the current buffer's repository."
+  (let ((repo (faltoo-review--repo)))
+    (seq-filter (lambda (file) (string-prefix-p repo file)) faltoo-review-files)))
 
 (defun faltoo-review-file-index (file)
-  "Return zero-based review index for FILE."
-  (cl-position (file-truename file) faltoo-review-files :test #'string=))
+  "Return FILE's zero-based index in its repository's review."
+  (cl-position (file-truename file) (faltoo-review--files) :test #'string=))
 
 (defun faltoo-review-lighter ()
   "Return mode-line lighter for `faltoo-review-mode'."
   (let ((index (and faltoo-review-source-file
                     (faltoo-review-file-index faltoo-review-source-file))))
     (if index
-        (format " Faltoo[%d/%d]" (1+ index) (length faltoo-review-files))
+        (format " Faltoo[%d/%d]" (1+ index) (length (faltoo-review--files)))
       " Faltoo")))
 
 (defun faltoo-review--line-background-face (type staged)
@@ -395,6 +405,7 @@ The unstaged pass maps worktree to index; the staged pass uses that same map."
         (with-current-buffer buf
           (funcall mode)
           (setq default-directory (file-name-directory file)
+                faltoo-review-repo (faltoo-git-root)
                 faltoo-review-source-file file
                 faltoo-review-file-type type)
           (faltoo-review-refresh-buffer)
@@ -413,9 +424,9 @@ The unstaged pass maps worktree to index; the staged pass uses that same map."
     (when-let* ((buffer (get-buffer (faltoo-review-buffer-name file))))
       (kill-buffer buffer))))
 
-(defun faltoo-review--unstaged-files (workspace)
-  "Return WORKSPACE's changed and untracked files, as Magit lists them."
-  (let ((default-directory workspace))
+(defun faltoo-review--unstaged-files (repo)
+  "Return REPO's changed and untracked files, as Magit lists them."
+  (let ((default-directory repo))
     (unless (magit-toplevel)
       (user-error "Not inside a Git repository"))
     ;; Deleted files have nothing to show.
@@ -424,47 +435,42 @@ The unstaged pass maps worktree to index; the staged pass uses that same map."
                         (delete-dups (append (magit-unstaged-files) (magit-untracked-files)))))))
 
 (defun faltoo-review-unstaged ()
-  "Open unstaged files as generated full-file review buffers."
+  "Review the current repository's unstaged files, or re-read them.
+Reviews open in other repositories stay as they are."
   (interactive)
-  (let* ((old-files faltoo-review-files)
-         (old-workspace faltoo-review-workspace)
+  (let* ((workspace (faltoo-workspace))
          ;; From a review buffer (e.g. R), stay on its file while it is unstaged.
          (current faltoo-review-source-file)
-         (workspace (faltoo-workspace))
-         (new-files (faltoo-review--unstaged-files workspace))
-         (removed-files (if (equal old-workspace workspace)
-                            (cl-set-difference old-files new-files :test #'string=)
-                          old-files)))
-    (setq faltoo-review-files new-files
-          faltoo-review-workspace (and new-files workspace))
+         (old-files (faltoo-review--files))
+         (new-files (faltoo-review--unstaged-files (faltoo-review--repo)))
+         (removed-files (cl-set-difference old-files new-files :test #'string=)))
+    (setq faltoo-review-files
+          (append (cl-set-difference faltoo-review-files old-files :test #'string=) new-files))
     (when removed-files
-      (faltoo-review--close-files removed-files old-workspace))
-    (unless faltoo-review-files
-      (when removed-files
-        (faltoo-comments-refresh old-workspace))
+      (faltoo-review--close-files removed-files workspace)
+      (faltoo-comments-refresh workspace))
+    (unless new-files
       (user-error "No unstaged files"))
-    (when (and removed-files (not (equal old-workspace workspace)))
-      (faltoo-comments-refresh old-workspace))
-    (faltoo-review-refresh-all)
-    (let ((buffer (faltoo-review-buffer (or (car (member current faltoo-review-files))
-                                            (car faltoo-review-files)))))
+    (faltoo-review-refresh-all new-files)
+    (let ((buffer (faltoo-review-buffer (or (car (member current new-files))
+                                            (car new-files)))))
       (if (derived-mode-p 'faltoo-chat-mode)
           (pop-to-buffer buffer #'display-buffer-pop-up-window)
         (switch-to-buffer buffer)))
-    (message "Faltoo reviewing %d unstaged file(s)" (length faltoo-review-files))))
+    (message "Faltoo reviewing %d unstaged file(s)" (length new-files))))
 
 (defun faltoo-review--switch (delta)
-  (unless faltoo-review-files
-    (user-error "No Faltoo review files"))
-  (switch-to-buffer
-   (faltoo-review-buffer
-    ;; From outside the review set, start at its first file.
-    (nth (mod (+ (or (and faltoo-review-source-file
-                          (faltoo-review-file-index faltoo-review-source-file))
-                     (- delta))
-                 delta)
-              (length faltoo-review-files))
-         faltoo-review-files))))
+  (let ((files (or (faltoo-review--files)
+                   (user-error "No Faltoo review files"))))
+    (switch-to-buffer
+     (faltoo-review-buffer
+      ;; From outside the review set, start at its first file.
+      (nth (mod (+ (or (and faltoo-review-source-file
+                            (faltoo-review-file-index faltoo-review-source-file))
+                       (- delta))
+                   delta)
+                (length files))
+           files)))))
 
 (defun faltoo-review-next-file ()
   "Visit next Faltoo review file."
@@ -477,13 +483,13 @@ The unstaged pass maps worktree to index; the staged pass uses that same map."
   (faltoo-review--switch -1))
 
 (defun faltoo-review-stop ()
-  "Stop review, close generated buffers, and preserve pending comments."
+  "Stop this repository's review: close its buffers, keep pending comments."
   (interactive)
   (let ((source (and faltoo-review-source-file (find-file-noselect faltoo-review-source-file)))
-        (workspace faltoo-review-workspace))
-    (faltoo-review--close-files faltoo-review-files workspace)
-    (setq faltoo-review-files nil
-          faltoo-review-workspace nil)
+        (workspace (faltoo-workspace))
+        (files (faltoo-review--files)))
+    (setq faltoo-review-files (cl-set-difference faltoo-review-files files :test #'string=))
+    (faltoo-review--close-files files workspace)
     (when source
       (switch-to-buffer source))
     (faltoo-comments-refresh workspace)
@@ -494,18 +500,18 @@ The unstaged pass maps worktree to index; the staged pass uses that same map."
   (interactive)
   (faltoo-review-refresh-buffer)
   (magit-refresh)
-  (faltoo-comments-refresh faltoo-review-workspace)
+  (faltoo-comments-refresh (faltoo-workspace))
   (force-mode-line-update t))
 
-(defun faltoo-review-refresh-all ()
-  "Regenerate every loaded buffer in the current review set."
-  (dolist (file faltoo-review-files)
+(defun faltoo-review-refresh-all (files)
+  "Regenerate the review buffers already open for FILES."
+  (dolist (file files)
     (when-let* ((buf (get-buffer (faltoo-review-buffer-name file))))
       (with-current-buffer buf
         (faltoo-review-refresh-buffer))))
   (magit-refresh)
-  (faltoo-comments-refresh faltoo-review-workspace)
-  (force-mode-line-update t))
+  ;; FILES can span workspaces, and rendering dropped their highlights.
+  (faltoo-comments-refresh))
 
 (defun faltoo-review--apply-hunks (reverse)
   "Apply the change block at point or the selected rows, unstaging when REVERSE.
