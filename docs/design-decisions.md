@@ -61,6 +61,8 @@ Per-workspace `*Faltoo: repo-name*` buffers and generic `*Faltoo Chat*` are edit
 
 Use shared Markdown styling in transcript and popups: hidden markup and native code fontification. Let font-lock do its work; no synchronous whole-buffer fontification. Batch stream writes and do not force point or scroll to the bottom during append/completion. Claude writes Markdown tables unpadded, so the transcript aligns them with markdown-mode's own `markdown-table-align` once an answer finishes and when history renders, never mid-stream; tables in code blocks stay as written.
 
+Changed review rows quoted by Ask or a comment show review's green and red backgrounds under their syntax colors. A font-lock rule finds these blocks by the heading Faltoo writes above them (`Code:`, or ``About `file` lines``), so the prompt carries no marker and reloaded history looks the same. Unchanged quoted lines that start with `-`, as in YAML lists, also show red.
+
 Keep one assistant section per response, labeled `answering` while active. Loaded history should match live rendering; reasoning summaries stay hidden. User/assistant headings share the same line background but distinct text colors; background updates have their own heading color.
 
 Tool summaries are consecutive blockquote lines, without individual headings. Separate prose from tool groups with blank lines.

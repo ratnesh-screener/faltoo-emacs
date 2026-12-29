@@ -9,6 +9,7 @@
 (declare-function faltoo-insert-file-reference "faltoo-prompts")
 (declare-function faltoo-paste-image "faltoo-prompts")
 (declare-function faltoo-insert-prompt-template "faltoo-prompts")
+(declare-function faltoo-review--line-background-face "faltoo-review")
 (declare-function markdown-table-align "markdown-mode")
 (declare-function markdown-table-at-point-p "markdown-mode")
 (declare-function markdown-table-end "markdown-mode")
@@ -95,7 +96,28 @@
                        (markdown-header-face-2 :inherit outline-2 :weight bold)
                        (markdown-header-face-3 :inherit outline-3 :weight bold)
                        (markdown-blockquote-face :inherit font-lock-doc-face :slant italic)))
-    (apply #'face-remap-add-relative face-spec)))
+    (apply #'face-remap-add-relative face-spec))
+  ;; Last, to run after Markdown has colored the code. Set as defaults since
+  ;; `font-lock-add-keywords' would start font-lock while the mode is set up.
+  (setq-local font-lock-defaults
+              (cons (append markdown-mode-font-lock-keywords
+                            '(("^[-+].*\n?" 0 (faltoo-ui--diff-row-face) prepend)))
+                    (cdr font-lock-defaults))))
+
+(defun faltoo-ui--diff-row-face ()
+  "Return review's background for the matched +/- row of code quoted by Faltoo.
+Only blocks under the headings Ask and comments write have one, so list items
+and the code in answers stay plain."
+  (let ((row (match-beginning 0)))
+    (save-excursion
+      (save-match-data
+        (when-let* ((block (markdown-code-block-at-pos row)))
+          (goto-char (car block))
+          ;; The heading is above the fence, past a blank line.
+          (forward-line -2)
+          (when (looking-at-p "\\(?:## \\)?Code:?$\\|About `.*` lines [0-9]+-[0-9]+:$")
+            (faltoo-review--line-background-face
+             (if (eq (char-after row) ?+) 'insert 'delete) nil)))))))
 
 (defun faltoo-ui-align-tables (start end)
   "Pad the Markdown tables between START and END so their columns line up.

@@ -310,4 +310,38 @@ hello
     (kill-buffer source)
     (kill-buffer popup)))
 
+(ert-deftest faltoo-quoted-changes-keep-syntax-colors-on-review-backgrounds ()
+  "Scenario: Changed rows quoted by a comment or Ask show review's backgrounds under their syntax colors."
+  (let ((code "-def old():\n+def new():\n+\n     return 1")
+        (workspace (file-name-as-directory (file-truename (make-temp-file "faltoo-diff" t)))))
+    (cl-flet ((faces (text offset)
+                (goto-char (point-min))
+                (search-forward text)
+                (ensure-list (get-text-property (+ (match-beginning 0) offset) 'face)))
+              (row (type) (faltoo-review--line-background-face type nil)))
+      (unwind-protect
+          (pcase-dolist
+              (`(,name ,text ,quoted)
+               `(("comment" ,(faltoo-comments--prompt
+                              (list (make-faltoo-comment :file "a.py" :start 1 :end 4 :code code
+                                                         :language "python" :text "why?")))
+                  t)
+                 ("Ask" ,(faltoo-ask--message (list :file "a.py" :start 1 :end 4 :code code :language "python") "why?") t)
+                 ("popup" ,(with-temp-buffer
+                             (faltoo-compose-insert-section "Code")
+                             (faltoo-compose-insert-code code "python")
+                             (buffer-string))
+                  t)
+                 ("any other block" ,(format "- item\n\n```python\n%s\n```" code) nil)))
+            (ert-info (name)
+              (with-current-buffer (faltoo-chat-render `(((role . "user") (text . ,text))) workspace)
+                (font-lock-ensure)
+                (should (memq 'font-lock-keyword-face (faces "-def old" 1)))
+                ;; Changed rows are colored through their newline, blank ones too.
+                (pcase-dolist (`(,text ,type) '(("-def old" delete) ("+def new" insert) ("+\n" insert)))
+                  (should (eq (and (member (row type) (faces text 1)) t) quoted)))
+                (should-not (member (row 'insert) (faces "return" 0))))))
+        (kill-buffer (faltoo-chat-buffer-name-for workspace))
+        (delete-directory workspace t)))))
+
 ;;; faltoo-ui-test.el ends here
