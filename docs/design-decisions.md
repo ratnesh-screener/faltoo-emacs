@@ -81,6 +81,7 @@ Review opens unstaged files one at a time in cached, generated read-only buffers
 - The `file` command classifies content before visiting sources. Non-text files show their path; supported images also display inline. Cache type for the buffer's lifetime.
 - Disable undo only in generated reviews. Navigation reuses buffers without rerendering.
 - View cycling hides added or removed diff rows while keeping unchanged context. Preserve the view across refresh.
+- A redraw is reported to Emacs as one change (`combine-change-calls`). It edits and labels line by line, and modes without delayed coloring, such as web-mode, re-color at every report.
 - Current/all-file refresh preserves numeric point/window offsets as a best effort. Restarting review, or `R`, reconciles the repository's file set and closes stale buffers; from a review buffer it stays on that file while it is still unstaged. The header is evaluated on display, so its `[N/M]` follows the file set.
 - Closing review returns comments to source buffers and releases generated buffers. Starting from a transcript uses another window.
 

@@ -272,7 +272,10 @@ Unchanged files open as review buffers too and join the review set."
                            (list window (window-point window) (window-start window)))
                          (get-buffer-window-list (current-buffer) nil t))))
     (if (eq faltoo-review-file-type 'text)
-        (faltoo-review--refresh-text-buffer)
+        ;; Reported as one change. A redraw makes one or more per line, and modes
+        ;; like web-mode re-color the text at each, which took seconds.
+        (combine-change-calls (point-min) (point-max)
+          (faltoo-review--refresh-text-buffer))
       (let ((inhibit-read-only t))
         (erase-buffer)
         (insert faltoo-review-source-file "\n")
