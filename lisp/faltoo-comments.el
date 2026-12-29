@@ -9,7 +9,7 @@
 (require 'faltoo-request)
 
 (cl-defstruct faltoo-comment
-  file path start end code text overlay source-buffer display-start display-end display-type)
+  file path start end code language text overlay source-buffer display-start display-end display-type)
 
 (defvar faltoo-comments (make-hash-table :test #'equal))
 (defvar faltoo-comments-buffer-name "*Faltoo Comments*")
@@ -167,7 +167,8 @@ Prefer its worktree row: deleted rows above it carry the same line number."
                             (get-text-property (nth 0 range) 'faltoo-review-line-type)))
          (existing (faltoo-comments--existing path start end
                                               display-start display-end display-type))
-         (target (or existing (make-faltoo-comment :file file :path path :start start :end end :code code)))
+         (target (or existing (make-faltoo-comment :file file :path path :start start :end end
+                                                   :code code :language language)))
          (buf (faltoo-popup-buffer "*Faltoo Comment*" #'faltoo-comment-mode)))
     (setf (faltoo-comment-source-buffer target) source-buffer
           (faltoo-comment-display-start target) display-start
@@ -223,11 +224,12 @@ Prefer its worktree row: deleted rows above it carry the same line number."
   (concat
    (cond
     ((equal (faltoo-comment-file comment) "Faltoo transcript")
-     (format "Your response:\n\n```\n%s\n```\n\n" (faltoo-comment-code comment)))
+     (format "Your response:\n\n```%s\n%s\n```\n\n"
+             (faltoo-comment-language comment) (faltoo-comment-code comment)))
     ((= (faltoo-comment-start comment) 0) "### File comment\n\n")
-    (t (format "### Line `%d-%d`\n\nCode:\n\n```\n%s\n```\n\n"
+    (t (format "### Line `%d-%d`\n\nCode:\n\n```%s\n%s\n```\n\n"
                (faltoo-comment-start comment) (faltoo-comment-end comment)
-               (faltoo-comment-code comment))))
+               (faltoo-comment-language comment) (faltoo-comment-code comment))))
    "Comment:\n" (faltoo-comment-text comment) "\n\n"))
 
 (defun faltoo-comments--prompt (comments)

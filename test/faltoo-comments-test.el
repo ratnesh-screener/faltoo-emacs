@@ -28,12 +28,12 @@
 (ert-deftest faltoo-request-review-formats-transcript-comments-as-response-comments ()
   "Scenario: Transcript comments read as direct response comments, not source reviews."
   (let ((prompt (faltoo-comments--prompt
-                 (list (make-faltoo-comment :file "Faltoo transcript" :start 2291 :end 2295
+                 (list (make-faltoo-comment :file "Faltoo transcript" :language "markdown" :start 2291 :end 2295
                                             :code "assistant text" :text "follow up")))))
     ;; Given a pending comment targets transcript text.
 
     ;; Then the prompt keeps only the response excerpt and comment.
-    (should (string-match-p "Your response:\n\n```\nassistant text\n```" prompt))
+    (should (string-match-p "Your response:\n\n```markdown\nassistant text\n```" prompt))
     (should-not (string-match-p "Comments in code review" prompt))
     (should-not (string-match-p "File name" prompt))
     (should-not (string-match-p "Faltoo transcript" prompt))
@@ -155,7 +155,7 @@
 
        ;; When review comments are submitted.
        (faltoo-comments--set
-        (list (make-faltoo-comment :file "sample.py" :path "sample.py" :start 20 :end 21
+        (list (make-faltoo-comment :file "sample.py" :path "sample.py" :language "python" :start 20 :end 21
                                    :code "changed code" :text "please fix this")))
        (faltoo-submit-review-comments))
 
@@ -164,7 +164,7 @@
        (should (string-match-p "# User\n\n# Comments in code review" (buffer-string)))
        (should (string-match-p "## File name `sample.py`" (buffer-string)))
        (should (string-match-p "### Line `20-21`" (buffer-string)))
-       (should (string-match-p "```\nchanged code\n```" (buffer-string)))
+       (should (string-match-p "```python\nchanged code\n```" (buffer-string)))
        (should (string-match-p "Comment:\nplease fix this" (buffer-string)))
        (should (string-match-p "---\n# Assistant" (buffer-string)))))))
 
@@ -424,18 +424,23 @@
        (should (string-match-p "---\n## Code\n\n" (buffer-string)))
        (should (string-match-p "---\n## Comment\n\n" (buffer-string)))))))
 
-(ert-deftest faltoo-comment-popup-uses-source-language-in-code-fence ()
-  "Scenario: Comment popup code fences use the source buffer language."
+(ert-deftest faltoo-comment-uses-source-language-in-code-fence ()
+  "Scenario: A comment's code fence names the source language, in its popup and its prompt."
   (faltoo-test--with-temp-git-file
    '("one")
    (lambda (_file _root)
-     ;; Given a Python source buffer.
-     (cl-letf (((symbol-function 'faltoo-popup-show) (lambda (&rest _args) nil)))
-       (faltoo-comment))
-
-     ;; Then the selected code is shown in a Python Markdown fence.
-     (with-current-buffer "*Faltoo Comment*"
-       (should (string-match-p "```python\none\n```" (buffer-string)))))))
+     (setq faltoo-comments (make-hash-table :test #'equal))
+     ;; When commenting in a Python source buffer.
+     (faltoo-test--without-popup-display
+      (lambda ()
+        (faltoo-comment)
+        (with-current-buffer "*Faltoo Comment*"
+          (should (string-match-p "```python\none\n```" (buffer-string)))
+          (goto-char (point-max))
+          (insert "note")
+          (faltoo-comment-save))))
+     ;; Then the submitted prompt keeps the language.
+     (should (string-match-p "```python\none\n```" (faltoo-comments--prompt (faltoo-comments--list)))))))
 
 (ert-deftest faltoo-comment-empty-comment-does-not-capture-help-text ()
   "Scenario: Comment help text is not saved as a review comment."
