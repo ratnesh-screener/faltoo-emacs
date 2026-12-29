@@ -60,12 +60,12 @@ First write a failing, descriptive BDD-style ERT test, then fix. Prefer paramete
 | `test/faltoo-review-git-test.el` | Review on a real Git index/worktree |
 | `test/faltoo-claude-test.el` | Claude connector: stream turns, history, sessions, commands |
 | `test/faltoo-agy-test.el` | Antigravity connector against a stand-in agy |
-| `test/faltoo-performance-test.el` | Rendering and interaction budgets |
+| `test/faltoo-performance-test.el` | Time budgets, and counts of coloring passes and Git commands; needs `web-mode` |
 | `test/byte-compile-smoke.el` | Byte compilation |
 
 All specs run on the installed `posframe`, `magit`, and `markdown-mode`, one Emacs per file. A new spec goes in the file of the module it specifies.
 
-Run the commands in README's Testing section before committing. For review changes, check full-file context, inline deletions, source/comment mapping, stage/unstage, refresh, navigation, and buffer cleanup. `dev/faltoo-visual-test.el` supports opt-in local visual testing; do not change regular init for test scaffolding.
+Run the commands in README's Testing section before committing. For review changes, check full-file context, inline deletions, source/comment mapping, stage/unstage, refresh, navigation, and buffer cleanup. For performance, count the work as well as timing it, with coloring on (`faltoo-perf--color`): batch Emacs turns it off, which hides its cost. The specs cannot see slowness from the user's own packages; `dev/faltoo-profile.el` profiles one command in the real session. `dev/faltoo-visual-test.el` supports opt-in local visual testing; do not change regular init for test scaffolding.
 
 ## Commits
 
